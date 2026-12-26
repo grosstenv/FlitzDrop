@@ -24,16 +24,14 @@ const (
 	// transfer port as clean JSON.
 	InfoPath = "/info"
 	// DialTimeout is the TCP connect timeout used for each address during the
-	// parallel HTTP scan. It is longer than a typical LAN RTT so a retried
-	// connection succeeds after the warm-up pass has populated the ARP cache.
-	DialTimeout = 1500 * time.Millisecond
+	// parallel HTTP /info scan.
+	DialTimeout = 1000 * time.Millisecond
 )
 
 const (
 	defaultDiscoveryTimeout = 3 * time.Second
 	responseTimeout         = 800 * time.Millisecond
-	maxWarmUpTimeout        = 300 * time.Millisecond
-	minWarmUpTimeout        = 50 * time.Millisecond
+	maxConcurrentScans      = 64
 	maxInfoBody             = 64 << 10
 )
 
@@ -80,13 +78,6 @@ func DiscoverPeers(timeout time.Duration) ([]Peer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	// Windows and Linux often drop the first SYN to a LAN/Wi-Fi peer that is
-	// not yet in the ARP cache while ARP resolution is in progress. Make a
-	// quick TCP warm-up pass across the subnet first so the kernel populates
-	// its ARP table, then run the real HTTP /info pass. This keeps machines
-	// that were already running before FlitzDrop started discoverable.
-	warmUpTargets(ctx, targets, localIPs, warmUpBudget(timeout))
-
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: (&net.Dialer{
@@ -104,16 +95,19 @@ func DiscoverPeers(timeout time.Duration) ([]Peer, error) {
 	var (
 		mu    sync.Mutex
 		wg    sync.WaitGroup
+		sem   = make(chan struct{}, maxConcurrentScans)
 		peers = make([]Peer, 0, 8)
 	)
 
 	for _, target := range targets {
+		if _, isLocal := localIPs[target.ip]; isLocal {
+			continue
+		}
 		wg.Add(1)
+		sem <- struct{}{}
 		go func(target scanTarget) {
 			defer wg.Done()
-			if _, isLocal := localIPs[target.ip]; isLocal {
-				return
-			}
+			defer func() { <-sem }()
 			peer, ok := queryPeer(ctx, client, target.ip, target.port)
 			if !ok {
 				return
@@ -135,51 +129,6 @@ func DiscoverPeers(timeout time.Duration) ([]Peer, error) {
 		return peers[i].Port < peers[j].Port
 	})
 	return peers, nil
-}
-
-func warmUpBudget(timeout time.Duration) time.Duration {
-	if timeout <= 0 {
-		return 0
-	}
-	budget := timeout / 4
-	if budget > maxWarmUpTimeout {
-		budget = maxWarmUpTimeout
-	}
-	if budget < minWarmUpTimeout {
-		budget = minWarmUpTimeout
-	}
-	if budget > timeout {
-		budget = timeout
-	}
-	return budget
-}
-
-// warmUpTargets performs a short concurrent TCP dial pass over the scan
-// targets. Successful connections are closed immediately; the point is to
-// trigger ARP resolution for every host before the HTTP query pass.
-func warmUpTargets(parent context.Context, targets []scanTarget, localIPs map[string]struct{}, timeout time.Duration) {
-	if timeout <= 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-
-	var wg sync.WaitGroup
-	dialer := &net.Dialer{Timeout: timeout}
-	for _, target := range targets {
-		if _, isLocal := localIPs[target.ip]; isLocal {
-			continue
-		}
-		wg.Add(1)
-		go func(target scanTarget) {
-			defer wg.Done()
-			conn, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(target.ip, strconv.Itoa(target.port)))
-			if err == nil {
-				_ = conn.Close()
-			}
-		}(target)
-	}
-	wg.Wait()
 }
 
 func queryPeer(parent context.Context, client *http.Client, ip string, port int) (Peer, bool) {
