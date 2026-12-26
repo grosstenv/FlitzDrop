@@ -80,6 +80,31 @@ func LoadExisting() (*Config, error) {
 	return loadFile(path)
 }
 
+// LoadOrCreateDefault reads the saved configuration and, when no config file
+// exists yet, creates one using the system hostname. It never reads from
+// standard input, which makes it suitable for tray/GUI launches where no
+// terminal is attached.
+func LoadOrCreateDefault() (*Config, error) {
+	path, err := Path()
+	if err != nil {
+		return nil, err
+	}
+
+	cfg, err := loadFile(path)
+	if err == nil {
+		return cfg, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+
+	cfg = &Config{Nickname: systemHostname(), path: path}
+	if err := saveFile(path, cfg); err != nil {
+		return nil, fmt.Errorf("save config: %w", err)
+	}
+	return cfg, nil
+}
+
 // Rename changes the device nickname and persists it to disk.
 func (c *Config) Rename(newName string) error {
 	name := strings.TrimSpace(newName)

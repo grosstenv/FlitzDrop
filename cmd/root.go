@@ -10,7 +10,15 @@ import (
 	"github.com/spf13/cobra"
 
 	"flitzdrop/internal/config"
+	"flitzdrop/internal/tray"
 )
+
+var appIcon []byte
+
+// SetAppIcon supplies the embedded application icon used by the system tray.
+func SetAppIcon(icon []byte) {
+	appIcon = icon
+}
 
 // NewRootCmd builds the root FlitzDrop command and its subcommands.
 func NewRootCmd() *cobra.Command {
@@ -22,13 +30,7 @@ func NewRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := config.LoadWithIO(cmd.InOrStdin(), cmd.OutOrStdout())
-			if err != nil {
-				return err
-			}
-
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "FlitzDrop device nickname: %s\n", cfg.Nickname)
-			return err
+			return tray.Run(cmd.Context(), appIcon, cmd.OutOrStdout())
 		},
 	}
 
@@ -37,6 +39,8 @@ func NewRootCmd() *cobra.Command {
 		newPeersCmd(),
 		newSendCmd(),
 		newRenameCmd(),
+		newInstallCmd(),
+		newUninstallCmd(),
 	)
 	return rootCmd
 }
