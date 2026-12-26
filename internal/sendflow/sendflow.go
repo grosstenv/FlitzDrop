@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -56,12 +55,14 @@ func ValidateSource(rawPath string) (string, os.FileInfo, error) {
 // and paths expanded with extra quoting or whitespace need trimming too.
 func normalizeSourcePath(rawPath string) string {
 	path := strings.TrimSpace(rawPath)
-	if runtime.GOOS != "windows" {
+	if path == "" {
 		return path
 	}
 
 	// Unwrap repeated surrounding quotes that can appear when the shell
-	// already quotes %1 in addition to our registry command.
+	// already quotes %1 in addition to our registry command. Doing this on all
+	// platforms keeps the cleanup deterministic and testable; ordinary Unix
+	// paths are unchanged.
 	for len(path) >= 2 && strings.HasPrefix(path, `"`) && strings.HasSuffix(path, `"`) {
 		path = strings.TrimSpace(path[1 : len(path)-1])
 	}
@@ -176,7 +177,9 @@ func transferTo(target *discovery.Peer, resolvedPath string, info os.FileInfo, o
 
 func notifyFailure(opts Options, err error) error {
 	if opts.Notify && !errors.Is(err, ErrCanceled) {
-		_ = ui.ShowError("FlitzDrop", err.Error())
+		if showErr := ui.ShowError("FlitzDrop", err.Error()); showErr == nil {
+			return ui.MarkReported(err)
+		}
 	}
 	return err
 }

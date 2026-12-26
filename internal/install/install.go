@@ -215,18 +215,35 @@ func copyExecutable(dest string) error {
 	}
 
 	if err := os.Rename(tmpName, dest); err != nil {
+		// A running FlitzDrop executable cannot be replaced on Windows. If an
+		// installed copy already exists, keep it and continue the rest of the
+		// installation instead of failing the launch.
+		if existingExecutable(dest) && isReplacementBlockedError(err) {
+			return nil
+		}
 		// On some platforms replacing an existing file in a separate step is
 		// more reliable than a single rename.
 		if removeErr := os.Remove(dest); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			if existingExecutable(dest) && isReplacementBlockedError(removeErr) {
+				return nil
+			}
 			return err
 		}
 		if err := os.Rename(tmpName, dest); err != nil {
+			if existingExecutable(dest) && isReplacementBlockedError(err) {
+				return nil
+			}
 			return err
 		}
 	}
 	cleanup = false
 	_ = os.Chmod(dest, 0o755)
 	return nil
+}
+
+func existingExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Size() > 0
 }
 
 func removeFile(path string) error {

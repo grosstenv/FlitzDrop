@@ -35,8 +35,11 @@ func NewRootCmd() *cobra.Command {
 			// downloaded binary) installs it for the current user silently so
 			// context menu, SendTo, Startup, and PATH entries are ready before
 			// the tray starts.
-			if err := install.EnsureInstalled(); err != nil && cmd.ErrOrStderr() != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: automatic install failed: %v\n", err)
+			if err := install.EnsureInstalled(); err != nil {
+				if cmd.ErrOrStderr() != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Warning: automatic install failed: %v\n", err)
+				}
+				notifyInstallWarning(err)
 			}
 			return tray.Run(cmd.Context(), appIcon, cmd.OutOrStdout())
 		},

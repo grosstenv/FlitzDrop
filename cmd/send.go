@@ -2,14 +2,11 @@ package cmd
 
 import (
 	"errors"
-	"os"
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"flitzdrop/internal/sendflow"
-	"flitzdrop/internal/ui"
 )
 
 func newSendCmd() *cobra.Command {
@@ -25,7 +22,7 @@ func newSendCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
 			if len(args) == 1 {
-				notify := !term.IsTerminal(int(os.Stdout.Fd())) && ui.Available()
+				notify := sendUsesNativeDialogs()
 				err := sendflow.Interactive(args[0], sendflow.Options{
 					Timeout: timeout,
 					Out:     out,

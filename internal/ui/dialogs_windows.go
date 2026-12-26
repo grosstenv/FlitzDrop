@@ -475,7 +475,15 @@ func handleDialogMessage(hwnd, msg, wParam, lParam uintptr) uintptr {
 		controlID := uint16(wParam & 0xFFFF)
 		notification := uint16(wParam >> 16)
 		if controlID == idOK || (controlID == idPeerList && notification == lbnDblClk) {
-			acceptDialog(hwnd, state)
+			// Read the list box selection and other control values while the
+			// dialog (and its child controls) still exist, BEFORE EndDialog
+			// destroys the window. Reading LB_GETCURSEL after EndDialog would
+			// return LB_ERR (-1) and lose the chosen peer.
+			if !captureDialogValues(hwnd, state) {
+				return 1
+			}
+			state.ok = true
+			finishDialog(hwnd, state, true)
 			return 1
 		}
 		if controlID == idCancel {
@@ -523,7 +531,10 @@ func initializeDialog(hwnd uintptr, state *dialogState) {
 	}
 }
 
-func acceptDialog(hwnd uintptr, state *dialogState) {
+// captureDialogValues reads the current control values out of the live dialog
+// window. It returns false when a required selection is missing so the dialog
+// can stay open instead of accepting an empty value.
+func captureDialogValues(hwnd uintptr, state *dialogState) bool {
 	switch state.kind {
 	case dialogPrompt:
 		if edit, _, _ := procGetDlgItem.Call(hwnd, idPromptEdit); edit != 0 {
@@ -535,7 +546,6 @@ func acceptDialog(hwnd uintptr, state *dialogState) {
 			}
 			state.text = syscall.UTF16ToString(buffer)
 		}
-		state.ok = true
 	case dialogPickPeer:
 		state.selected = -1
 		if list, _, _ := procGetDlgItem.Call(hwnd, idPeerList); list != 0 {
@@ -543,13 +553,11 @@ func acceptDialog(hwnd uintptr, state *dialogState) {
 			state.selected = int(int32(uint32(result)))
 		}
 		if state.selected < 0 || state.selected >= len(state.peers) {
-			return
+			return false
 		}
-		state.ok = true
 	case dialogShowPeers:
-		state.ok = true
 	}
-	finishDialog(hwnd, state, true)
+	return true
 }
 
 func finishDialog(hwnd uintptr, state *dialogState, accepted bool) {
