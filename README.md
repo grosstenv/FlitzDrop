@@ -24,7 +24,7 @@ Download the latest binary for your operating system from the [Releases](https:/
 
 * **Windows:** Download `flitzdrop-windows-amd64.exe` and double-click to start the System Tray, or run `flitzdrop-windows-amd64.exe install` in terminal to add context menu & autostart entries.
 * **Linux:** Download `flitzdrop-linux-amd64`, make it executable (`chmod +x flitzdrop-linux-amd64`), and run `./flitzdrop-linux-amd64 install`.
-* **do this on Linux** (`echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && export PATH="$HOME/.local/bin:$PATH"`)
+-  *do this on Linux (`echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && export PATH="$HOME/.local/bin:$PATH"`)*
 * **macOS (Apple Silicon & Intel):** Download `flitzdrop-macos-arm64` (or `amd64`), make it executable (`chmod +x flitzdrop-macos-arm64`), and remove the unsigned quarantine flag (`xattr -d com.apple.quarantine flitzdrop-macos-arm64`).
 
 ### 2. First Launch
