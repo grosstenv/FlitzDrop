@@ -60,7 +60,7 @@ func PickPeer(title, prompt string, peers []discovery.Peer) (*discovery.Peer, bo
 	}
 	labels := make([]string, 0, len(peers))
 	for _, peer := range peers {
-		labels = append(labels, fmt.Sprintf("%s (%s)", peer.Name, peer.Address()))
+		labels = append(labels, peer.DisplayLabel())
 	}
 	const script = `set rawList to system attribute "FD_LIST"
 set AppleScript's text item delimiters to linefeed
@@ -101,7 +101,7 @@ func ShowPeers(title string, peers []discovery.Peer) error {
 	}
 	labels := make([]string, 0, len(peers))
 	for _, peer := range peers {
-		labels = append(labels, fmt.Sprintf("%s (%s)", peer.Name, peer.Address()))
+		labels = append(labels, peer.DisplayLabel())
 	}
 	const script = `set rawList to system attribute "FD_LIST"
 set AppleScript's text item delimiters to linefeed

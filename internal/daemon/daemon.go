@@ -1,50 +1,44 @@
-// Package daemon owns the lifecycle of FlitzDrop's receiving HTTP server and
-// mDNS advertisement.
 package daemon
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
-	"time"
 
-	"flitzdrop/internal/discovery"
 	"flitzdrop/internal/transfer"
 )
 
-// Daemon bundles the transfer server and the active mDNS broadcast.
+// Daemon bundles the transfer server and the active device nickname.
 type Daemon struct {
-	mu          sync.Mutex
-	server      *transfer.Server
-	broadcaster *discovery.Broadcaster
-	nickname    string
-	port        int
+	mu       sync.Mutex
+	server   *transfer.Server
+	nickname string
+	port     int
 }
 
-// Start binds the transfer server and advertises the device on the local
-// network using the supplied nickname.
+// Start binds the transfer server and exposes the device on the local network
+// using the supplied nickname.
 func Start(nickname string) (*Daemon, error) {
+	nickname = strings.TrimSpace(nickname)
+	if nickname == "" {
+		return nil, errors.New("device nickname cannot be empty")
+	}
+
 	server, err := transfer.NewServer()
 	if err != nil {
 		return nil, err
 	}
+	server.SetNickname(nickname)
 	port, err := server.Start()
 	if err != nil {
 		return nil, err
 	}
 
-	broadcaster, err := discovery.StartBroadcast(nickname, port)
-	if err != nil {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = server.Shutdown(shutdownCtx)
-		cancel()
-		return nil, err
-	}
-
 	return &Daemon{
-		server:      server,
-		broadcaster: broadcaster,
-		nickname:    nickname,
-		port:        port,
+		server:   server,
+		nickname: nickname,
+		port:     port,
 	}, nil
 }
 
@@ -67,37 +61,27 @@ func (d *Daemon) DownloadsDir() string {
 	return d.server.DownloadsDir()
 }
 
-// Rename updates the mDNS advertisement to use the new nickname. The new
-// broadcast is started before the old one is withdrawn so the device remains
-// discoverable throughout the update.
+// Rename updates the nickname reported to discovering peers.
 func (d *Daemon) Rename(nickname string) error {
+	nickname = strings.TrimSpace(nickname)
+	if nickname == "" {
+		return errors.New("device nickname cannot be empty")
+	}
+
 	d.mu.Lock()
 	defer d.mu.Unlock()
-
-	next, err := discovery.StartBroadcast(nickname, d.port)
-	if err != nil {
-		return err
-	}
-	previous := d.broadcaster
-	d.broadcaster = next
+	d.server.SetNickname(nickname)
 	d.nickname = nickname
-	if previous != nil {
-		previous.Shutdown()
-	}
 	return nil
 }
 
-// Shutdown stops mDNS advertisement and gracefully stops the HTTP server.
+// Shutdown gracefully stops the HTTP server.
 func (d *Daemon) Shutdown(ctx context.Context) error {
 	d.mu.Lock()
-	broadcaster := d.broadcaster
-	d.broadcaster = nil
 	server := d.server
+	d.server = nil
 	d.mu.Unlock()
 
-	if broadcaster != nil {
-		broadcaster.Shutdown()
-	}
 	if server == nil {
 		return nil
 	}

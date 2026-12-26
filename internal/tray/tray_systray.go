@@ -156,7 +156,7 @@ func setupTray(cfg *config.Config, instance *daemon.Daemon, icon []byte, out io.
 
 				oldName := cfg.Nickname
 				if err := instance.Rename(newName); err != nil {
-					_ = ui.ShowError("FlitzDrop", "Could not update the mDNS broadcast.\n"+err.Error())
+					_ = ui.ShowError("FlitzDrop", "Could not update the device nickname.\n"+err.Error())
 					return
 				}
 				if err := cfg.Rename(newName); err != nil {

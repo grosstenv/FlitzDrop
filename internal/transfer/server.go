@@ -3,6 +3,7 @@ package transfer
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,8 +13,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"flitzdrop/internal/discovery"
 )
 
 const (
@@ -36,6 +41,8 @@ type Server struct {
 	listener     net.Listener
 	handler      http.Handler
 	downloadsDir string
+	mu           sync.RWMutex
+	nickname     string
 	port         int
 }
 
@@ -69,8 +76,10 @@ func NewServerWithDownloads(downloadsDir string) (*Server, error) {
 	server := &Server{
 		handler:      mux,
 		downloadsDir: absDir,
+		nickname:     "FlitzDrop",
 	}
 	mux.HandleFunc(UploadPath, server.handleUpload)
+	mux.HandleFunc(discovery.InfoPath, server.handleInfo)
 
 	server.httpServer = &http.Server{
 		Handler:           mux,
@@ -98,21 +107,43 @@ func (s *Server) DownloadsDir() string {
 	return s.downloadsDir
 }
 
+// SetNickname updates the nickname reported by the GET /info endpoint.
+func (s *Server) SetNickname(nickname string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if trimmed := strings.TrimSpace(nickname); trimmed != "" {
+		s.nickname = trimmed
+	}
+}
+
+// Nickname returns the nickname reported by the GET /info endpoint.
+func (s *Server) Nickname() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.nickname
+}
+
 // Port returns the listening port after Start has succeeded.
 func (s *Server) Port() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.port
 }
 
-// Start binds the server to a dynamically allocated local port and begins
-// serving requests in the background. It returns the selected port.
+// Start binds the server on the standard FlitzDrop discovery port (falling
+// back to a dynamically allocated local port if that port is unavailable) and
+// begins serving requests in the background. It returns the selected port.
 func (s *Server) Start() (int, error) {
 	if s.listener != nil {
 		return 0, errors.New("transfer server is already running")
 	}
 
-	listener, err := net.Listen("tcp", ":0")
+	listener, err := net.Listen("tcp", ":"+strconv.Itoa(discovery.DefaultPort))
 	if err != nil {
-		return 0, fmt.Errorf("listen for incoming transfers: %w", err)
+		listener, err = net.Listen("tcp", ":0")
+		if err != nil {
+			return 0, fmt.Errorf("listen for incoming transfers: %w", err)
+		}
 	}
 	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
 	if !ok {
@@ -120,8 +151,11 @@ func (s *Server) Start() (int, error) {
 		return 0, errors.New("unexpected listener address type")
 	}
 
+	s.mu.Lock()
 	s.listener = listener
 	s.port = tcpAddr.Port
+	port := s.port
+	s.mu.Unlock()
 
 	go func() {
 		// Serve only returns an error after shutdown or an unrecoverable
@@ -129,7 +163,29 @@ func (s *Server) Start() (int, error) {
 		_ = s.httpServer.Serve(listener)
 	}()
 
-	return s.port, nil
+	return port, nil
+}
+
+func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed; use GET", http.StatusMethodNotAllowed)
+		return
+	}
+
+	s.mu.RLock()
+	info := discovery.Info{Nickname: s.nickname, Port: s.port}
+	s.mu.RUnlock()
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	encoder := json.NewEncoder(w)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(info)
 }
 
 // Shutdown gracefully stops the HTTP server.

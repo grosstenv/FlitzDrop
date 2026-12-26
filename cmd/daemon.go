@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"flitzdrop/internal/config"
-	"flitzdrop/internal/discovery"
 	"flitzdrop/internal/transfer"
 )
 
@@ -19,7 +18,7 @@ func newDaemonCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "daemon",
 		Short: "Run the FlitzDrop receiver and local discovery service",
-		Long:  "Start the HTTP receiver and advertise this device on the local network with mDNS.",
+		Long:  "Start the HTTP receiver and expose this device on the local network for TCP peer discovery.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
@@ -33,16 +32,9 @@ func newDaemonCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			server.SetNickname(cfg.Nickname)
 			port, err := server.Start()
 			if err != nil {
-				return err
-			}
-
-			broadcaster, err := discovery.StartBroadcast(cfg.Nickname, port)
-			if err != nil {
-				shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_ = server.Shutdown(shutdownCtx)
-				cancel()
 				return err
 			}
 
@@ -55,7 +47,6 @@ func newDaemonCmd() *cobra.Command {
 			<-ctx.Done()
 
 			fmt.Fprintln(out, "Stopping FlitzDrop daemon...")
-			broadcaster.Shutdown()
 
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()

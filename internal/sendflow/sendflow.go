@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 	"flitzdrop/internal/ui"
 )
 
-// DefaultTimeout is the default mDNS discovery duration.
+// DefaultTimeout is the default TCP discovery duration.
 const DefaultTimeout = 3 * time.Second
 
 // ErrCanceled is returned when the user dismisses a picker dialog.
@@ -33,7 +34,8 @@ type Options struct {
 
 // ValidateSource resolves and validates a local file or folder path.
 func ValidateSource(rawPath string) (string, os.FileInfo, error) {
-	localPath, err := filepath.Abs(rawPath)
+	cleaned := normalizeSourcePath(rawPath)
+	localPath, err := filepath.Abs(cleaned)
 	if err != nil {
 		return "", nil, fmt.Errorf("resolve source path: %w", err)
 	}
@@ -45,6 +47,34 @@ func ValidateSource(rawPath string) (string, os.FileInfo, error) {
 		return "", nil, fmt.Errorf("%q is not a regular file or directory", rawPath)
 	}
 	return localPath, info, nil
+}
+
+// normalizeSourcePath cleans path arguments supplied by shell context menu
+// commands. On Windows "%1" is wrapped in quotes by the registry command; a
+// directory path ending in a backslash can make the closing quote get parsed
+// as part of the argument (for example `C:\Folder\"` becomes `C:\Folder"`),
+// and paths expanded with extra quoting or whitespace need trimming too.
+func normalizeSourcePath(rawPath string) string {
+	path := strings.TrimSpace(rawPath)
+	if runtime.GOOS != "windows" {
+		return path
+	}
+
+	// Unwrap repeated surrounding quotes that can appear when the shell
+	// already quotes %1 in addition to our registry command.
+	for len(path) >= 2 && strings.HasPrefix(path, `"`) && strings.HasSuffix(path, `"`) {
+		path = strings.TrimSpace(path[1 : len(path)-1])
+	}
+	path = strings.TrimPrefix(path, `"`)
+	path = strings.TrimSuffix(path, `"`)
+
+	// A trailing backslash immediately before the closing quote is consumed
+	// by the Windows command-line parser, leaving an unmatched quote. If the
+	// resulting path is a drive root ("C:") restore the root slash.
+	if len(path) == 2 && path[1] == ':' {
+		path += `\`
+	}
+	return strings.TrimRight(path, " ")
 }
 
 // SendNamed discovers the network and sends localPath to the device matching

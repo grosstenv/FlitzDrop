@@ -62,6 +62,7 @@ func PromptText(title, prompt, initial string) (string, bool, error) {
 	if path, err := exec.LookPath("zenity"); err == nil {
 		output, canceled, err := runDialogCommand(path,
 			"--entry",
+			"--no-markup",
 			"--title="+title,
 			"--text="+prompt,
 			"--entry-text="+initial,
@@ -99,14 +100,14 @@ func PickPeer(title, prompt string, peers []discovery.Peer) (*discovery.Peer, bo
 		args := []string{
 			"--list",
 			"--radiolist",
+			"--no-markup",
 			"--title=" + title,
 			"--text=" + prompt,
 			"--column=Select",
 			"--column=Device",
-			"--column=Address",
 			"--column=ID",
-			"--hide-column=4",
-			"--print-column=4",
+			"--hide-column=3",
+			"--print-column=3",
 			"--width=480",
 			"--height=320",
 			"--ok-label=Send",
@@ -118,7 +119,7 @@ func PickPeer(title, prompt string, peers []discovery.Peer) (*discovery.Peer, bo
 			if index == 0 {
 				selected = "TRUE"
 			}
-			args = append(args, selected, peer.Name, peer.Address(), strconv.Itoa(index))
+			args = append(args, selected, peer.DisplayLabel(), strconv.Itoa(index))
 		}
 		output, canceled, err := runDialogCommand(path, args...)
 		if err != nil {
@@ -133,7 +134,7 @@ func PickPeer(title, prompt string, peers []discovery.Peer) (*discovery.Peer, bo
 	if path, err := exec.LookPath("kdialog"); err == nil {
 		args := []string{"--title", title, "--menu", prompt}
 		for index, peer := range peers {
-			args = append(args, strconv.Itoa(index), fmt.Sprintf("%s (%s)", peer.Name, peer.Address()))
+			args = append(args, strconv.Itoa(index), peer.DisplayLabel())
 		}
 		output, canceled, err := runDialogCommand(path, args...)
 		if err != nil {
@@ -156,25 +157,25 @@ func ShowPeers(title string, peers []discovery.Peer) error {
 	if path, err := exec.LookPath("zenity"); err == nil {
 		args := []string{
 			"--list",
+			"--no-markup",
 			"--title=" + title,
 			"--text=Discovered FlitzDrop devices:",
 			"--column=Device",
-			"--column=Address",
 			"--width=480",
 			"--height=320",
 			"--ok-label=Close",
 			"--",
 		}
 		for _, peer := range peers {
-			args = append(args, peer.Name, peer.Address())
+			args = append(args, peer.DisplayLabel())
 		}
 		_, _, err := runDialogCommand(path, args...)
 		return err
 	}
 	if path, err := exec.LookPath("kdialog"); err == nil {
-		args := []string{"--title", title, "--text", "Discovered FlitzDrop devices:", "--list", "--column", "Device", "--column", "Address"}
+		args := []string{"--title", title, "--text", "Discovered FlitzDrop devices:", "--list", "--column", "Device"}
 		for _, peer := range peers {
-			args = append(args, peer.Name, peer.Address())
+			args = append(args, peer.DisplayLabel())
 		}
 		_, _, err := runDialogCommand(path, args...)
 		return err
@@ -184,7 +185,7 @@ func ShowPeers(title string, peers []discovery.Peer) error {
 
 func ShowInfo(title, message string) error {
 	if path, err := exec.LookPath("zenity"); err == nil {
-		_, _, err := runDialogCommand(path, "--info", "--title="+title, "--text="+message)
+		_, _, err := runDialogCommand(path, "--info", "--no-markup", "--title="+title, "--text="+message)
 		return err
 	}
 	if path, err := exec.LookPath("kdialog"); err == nil {
@@ -196,7 +197,7 @@ func ShowInfo(title, message string) error {
 
 func ShowError(title, message string) error {
 	if path, err := exec.LookPath("zenity"); err == nil {
-		_, _, err := runDialogCommand(path, "--error", "--title="+title, "--text="+message)
+		_, _, err := runDialogCommand(path, "--error", "--no-markup", "--title="+title, "--text="+message)
 		return err
 	}
 	if path, err := exec.LookPath("kdialog"); err == nil {

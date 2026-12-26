@@ -64,6 +64,10 @@ func Install() (Result, error) {
 		return Result{}, fmt.Errorf("enable file manager integration: %w", err)
 	}
 
+	if err := addToUserPath(); err != nil {
+		return Result{}, fmt.Errorf("add FlitzDrop to user PATH: %w", err)
+	}
+
 	autostartPath, _ := autostartPath()
 	return Result{
 		ExecutablePath:   executablePath,
@@ -82,6 +86,9 @@ func Uninstall() error {
 	}
 	if err := disableAutostart(); err != nil {
 		errs = append(errs, fmt.Errorf("remove autostart entry: %w", err))
+	}
+	if err := removeFromUserPath(); err != nil {
+		errs = append(errs, fmt.Errorf("remove FlitzDrop from user PATH: %w", err))
 	}
 
 	executablePath, err := InstalledExecutablePath()

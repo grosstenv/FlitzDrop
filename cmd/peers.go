@@ -33,7 +33,7 @@ func newPeersCmd() *cobra.Command {
 
 			fmt.Fprintln(out, "Discovered FlitzDrop devices:")
 			for _, peer := range peers {
-				fmt.Fprintf(out, "  %s (%s)\n", peer.Name, peer.Address())
+				fmt.Fprintf(out, "  %s\n", peer.DisplayLabel())
 			}
 			return nil
 		},

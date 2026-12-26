@@ -7,7 +7,7 @@
 ## ✨ Features
 
 * **🖱️ Native Context Menu & SendTo Integration:** Right-click any file or folder in Windows Explorer (Context Menu & *Send to*) or Linux (Nautilus, Dolphin, Nemo) and send it directly to active peers on your network.
-* **🔍 Zero-Config Peer Discovery:** Automatically detects other FlitzDrop devices on the same LAN/Wi-Fi using mDNS (Zeroconf).
+* **🔍 Zero-Config Peer Discovery:** Automatically detects other FlitzDrop devices on the same LAN/Wi-Fi with a fast concurrent TCP subnet scan and clean JSON `/info` responses (pure TCP, no UDP).
 * **🏷️ Persistent Device Nicknames:** Prompts you to choose a custom computer name on first launch and remembers it across reboots.
 * **🚀 Safe Autostart & Lightweight Background Service:** Launches silently at system login and runs in the background with minimal RAM footprint.
 * **🖥️ System Tray & CLI Control:**
@@ -22,13 +22,13 @@
 ### 1. Installation
 Download the latest binary for your operating system from the [Releases](https://github.com/grosstenv/FlitzDrop/releases) page:
 
-* **Windows:** Download `flitzdrop-windows-amd64.exe` and double-click to start the System Tray, or run `flitzdrop-windows-amd64.exe install` in terminal to add context menu & autostart entries.
+* **Windows:** Download `flitzdrop-windows-amd64.exe` and double-click to start the System Tray, or run `flitzdrop-windows-amd64.exe install` in terminal to add context menu & autostart entries and add `%LocalAppData%\FlitzDrop` to your user `PATH`.
 * **Linux:** Download `flitzdrop-linux-amd64`, make it executable (`chmod +x flitzdrop-linux-amd64`), and run `./flitzdrop-linux-amd64 install`.
 -  *do this on Linux (`echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && export PATH="$HOME/.local/bin:$PATH"`)*
 * **macOS (Apple Silicon & Intel):** Download `flitzdrop-macos-arm64` (or `amd64`), make it executable (`chmod +x flitzdrop-macos-arm64`), and remove the unsigned quarantine flag (`xattr -d com.apple.quarantine flitzdrop-macos-arm64`).
 
 ### 2. First Launch
-On the first run, FlitzDrop will ask you to set a **Device Name** (e.g., `Workstation-PC`, `Linux-Laptop`, `MacBook`). This name is saved locally and broadcast to your local network.
+On the first run, FlitzDrop will ask you to set a **Device Name** (e.g., `Workstation-PC`, `Linux-Laptop`, `MacBook`). This name is saved locally and shared with peers over TCP.
 
 ### 3. Sending & Receiving Files
 1. **System Tray:** Launch `flitzdrop` (or double-click the app) to stay ready to receive files in your `Downloads` folder, or click the tray icon and select **Send File...**.
