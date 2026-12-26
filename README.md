@@ -23,7 +23,7 @@ Download the latest binary for your operating system from the [Releases](../../r
 * **Windows:** Download `flitzdrop-windows-amd64.exe` and run it.
 * **Linux:** Download `flitzdrop-linux-amd64`, make it executable (`chmod +x flitzdrop-linux-amd64`), and run `./flitzdrop-linux-amd64 install`.
 * **macOS:** (Apple Silicon & Intel): Download flitzdrop-macos-arm64 (or amd64), make it executable, and remove the unsigned quarantine flag:
-  -(`chmod +x flitzdrop-macos-arm64`)
+  -(`chmod +x flitzdrop-macos-arm64`),
   -(`xattr -d com.apple.quarantine flitzdrop-macos-arm64`)
 
 ### 2. First Launch
