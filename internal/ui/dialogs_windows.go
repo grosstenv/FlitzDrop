@@ -22,23 +22,25 @@ var (
 	comctl32 = syscall.NewLazyDLL("comctl32.dll")
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 
-	procMessageBoxW        = user32.NewProc("MessageBoxW")
-	procDialogBoxParamW    = user32.NewProc("DialogBoxParamW")
-	procEndDialog          = user32.NewProc("EndDialog")
-	procGetDlgItem         = user32.NewProc("GetDlgItem")
-	procSetDlgItemTextW    = user32.NewProc("SetDlgItemTextW")
-	procSendMessageW       = user32.NewProc("SendMessageW")
-	procSetFocus           = user32.NewProc("SetFocus")
-	procSetProcessDPI      = user32.NewProc("SetProcessDpiAwarenessContext")
-	procSetProcessDPIAware = user32.NewProc("SetProcessDPIAware")
-	procGetOpenFileNameW   = comdlg32.NewProc("GetOpenFileNameW")
-	procCommDlgExtError    = comdlg32.NewProc("CommDlgExtendedError")
-	procInitCommonCtrls    = comctl32.NewProc("InitCommonControlsEx")
-	procGetModuleHandleW   = kernel32.NewProc("GetModuleHandleW")
-	procCreateActCtxW      = kernel32.NewProc("CreateActCtxW")
-	procActivateActCtx     = kernel32.NewProc("ActivateActCtx")
-	procDeactivateActCtx   = kernel32.NewProc("DeactivateActCtx")
-	procReleaseActCtx      = kernel32.NewProc("ReleaseActCtx")
+	procMessageBoxW            = user32.NewProc("MessageBoxW")
+	procDialogBoxIndirectParam = user32.NewProc("DialogBoxIndirectParamW")
+	procEndDialog              = user32.NewProc("EndDialog")
+	procGetDlgItem             = user32.NewProc("GetDlgItem")
+	procSetDlgItemTextW        = user32.NewProc("SetDlgItemTextW")
+	procSendMessageW           = user32.NewProc("SendMessageW")
+	procSetFocus               = user32.NewProc("SetFocus")
+	procSetProcessDPI          = user32.NewProc("SetProcessDpiAwarenessContext")
+	procSetProcessDPIAware     = user32.NewProc("SetProcessDPIAware")
+	procGetProcessWinsta       = user32.NewProc("GetProcessWindowStation")
+	procGetUserObjectInfoW     = user32.NewProc("GetUserObjectInformationW")
+	procGetOpenFileNameW       = comdlg32.NewProc("GetOpenFileNameW")
+	procCommDlgExtError        = comdlg32.NewProc("CommDlgExtendedError")
+	procInitCommonCtrls        = comctl32.NewProc("InitCommonControlsEx")
+	procGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
+	procCreateActCtxW          = kernel32.NewProc("CreateActCtxW")
+	procActivateActCtx         = kernel32.NewProc("ActivateActCtx")
+	procDeactivateActCtx       = kernel32.NewProc("DeactivateActCtx")
+	procReleaseActCtx          = kernel32.NewProc("ReleaseActCtx")
 )
 
 const (
@@ -58,6 +60,7 @@ var (
 	actCtxHandle uintptr
 
 	dialogMu         sync.Mutex
+	dialogRunMu      sync.Mutex
 	dialogStates     = make(map[uintptr]*dialogState)
 	dialogInitStates = make(map[uintptr]*dialogState)
 	nextDialogID     uintptr
@@ -118,6 +121,7 @@ const (
 	wsVScroll  = 0x00200000
 	dsModal    = 0x00000080
 	dsCenter   = 0x00000800
+	dsSetFont  = 0x00000040
 	ssNoPrefix = 0x00000080
 	esAutoH    = 0x00000080
 	bsDefault  = 0x00000001
@@ -172,9 +176,38 @@ func init() {
 	_, _, _ = procSetProcessDPIAware.Call()
 }
 
-// Available reports whether native Windows dialogs can be shown.
+type userObjectFlags struct {
+	inherit  int32
+	reserved int32
+	flags    uint32
+}
+
+const (
+	uoiFlags   = 1
+	wsfVisible = 0x0001
+)
+
+// Available reports whether an interactive Windows desktop session can show
+// native dialogs.
 func Available() bool {
-	return true
+	hwinsta, _, _ := procGetProcessWinsta.Call()
+	if hwinsta == 0 {
+		return false
+	}
+	var flags userObjectFlags
+	var needed uint32
+	ok, _, _ := procGetUserObjectInfoW.Call(
+		hwinsta,
+		uoiFlags,
+		uintptr(unsafe.Pointer(&flags)),
+		unsafe.Sizeof(flags),
+		uintptr(unsafe.Pointer(&needed)),
+	)
+	runtime.KeepAlive(&flags)
+	if ok == 0 {
+		return false
+	}
+	return flags.flags&wsfVisible != 0
 }
 
 func beginNativeUI() (uintptr, bool) {
@@ -382,6 +415,12 @@ func runDialog(template []uint32, state *dialogState) error {
 	if len(template) == 0 {
 		return errors.New("empty dialog template")
 	}
+
+	// Serialize modal dialogs. The OS thread is already locked by the caller,
+	// so the modal message loop stays on one thread for the whole dialog.
+	dialogRunMu.Lock()
+	defer dialogRunMu.Unlock()
+
 	dialogMu.Lock()
 	nextDialogID++
 	id := nextDialogID
@@ -394,7 +433,7 @@ func runDialog(template []uint32, state *dialogState) error {
 	}()
 
 	hInstance, _, _ := procGetModuleHandleW.Call(0)
-	result, _, callErr := procDialogBoxParamW.Call(
+	result, _, callErr := procDialogBoxIndirectParam.Call(
 		hInstance,
 		uintptr(unsafe.Pointer(&template[0])),
 		0,
@@ -560,15 +599,17 @@ func buildPromptTemplate(title string) []uint32 {
 
 func buildPeerTemplate(title string, pick bool) []uint32 {
 	okLabel := "Close"
+	okX := int16(308)
 	items := []dialogItem{
 		{style: wsChild | wsVisible | ssNoPrefix, x: 10, y: 10, cx: 340, cy: 18, id: idPromptLabel, class: classStatic},
 		{style: wsChild | wsVisible | wsTabStop | wsBorder | wsVScroll | lbsNotify | lbsNoInt, x: 10, y: 34, cx: 340, cy: 176, id: idPeerList, class: classListBox},
-		{style: wsChild | wsVisible | wsTabStop | bsDefault, x: 260, y: 224, cx: 42, cy: 16, id: idOK, class: classButton, text: okLabel},
+		{style: wsChild | wsVisible | wsTabStop | bsDefault, x: okX, y: 224, cx: 42, cy: 16, id: idOK, class: classButton, text: okLabel},
 		{style: wsChild | wsVisible | wsTabStop, x: 308, y: 224, cx: 42, cy: 16, id: idCancel, class: classButton, text: "Cancel"},
 	}
 	if pick {
 		okLabel = "Send"
 		items[2].text = okLabel
+		items[2].x = 260
 		items[2].style = wsChild | wsVisible | wsTabStop | bsDefault
 	} else {
 		// ShowPeers has a single Close button.
@@ -609,7 +650,7 @@ func (b *dialogTemplateBuilder) align4() {
 
 func buildDialogTemplate(title string, width, height int16, items []dialogItem) []uint32 {
 	builder := &dialogTemplateBuilder{}
-	builder.u32(wsPopup | wsCaption | wsSysMenu | wsVisible | dsModal | dsCenter)
+	builder.u32(wsPopup | wsCaption | wsSysMenu | wsVisible | dsModal | dsCenter | dsSetFont)
 	builder.u32(0)
 	builder.u16(uint16(len(items)))
 	builder.i16(0)
@@ -619,6 +660,9 @@ func buildDialogTemplate(title string, width, height int16, items []dialogItem) 
 	builder.u16(0) // no menu
 	builder.u16(0) // default dialog class
 	builder.str(title)
+	// DS_SETFONT: 9-point Segoe UI for clean native dialog typography.
+	builder.u16(9)
+	builder.str("Segoe UI")
 
 	for _, item := range items {
 		builder.align4()

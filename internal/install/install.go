@@ -44,6 +44,28 @@ func InstalledExecutablePath() (string, error) {
 	return filepath.Join(home, ".local", "bin", "flitzdrop"), nil
 }
 
+// IsInstalled reports whether the per-user installed executable exists.
+func IsInstalled() bool {
+	path, err := InstalledExecutablePath()
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+// EnsureInstalled performs the first-run user installation silently when the
+// app is launched before the per-user installed copy exists. It is called when
+// the app is launched without a subcommand (for example by double-clicking the
+// downloaded binary).
+func EnsureInstalled() error {
+	if IsInstalled() {
+		return nil
+	}
+	_, err := Install()
+	return err
+}
+
 // Install copies the running executable to the per-user install location and
 // enables both user-level autostart and the "Send with FlitzDrop" file manager
 // integration. No administrator privileges are required.

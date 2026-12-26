@@ -138,9 +138,12 @@ func (s *Server) Start() (int, error) {
 		return 0, errors.New("transfer server is already running")
 	}
 
-	listener, err := net.Listen("tcp", ":"+strconv.Itoa(discovery.DefaultPort))
+	// Bind explicitly on IPv4 0.0.0.0 so discovery over Wi-Fi works and
+	// Windows Defender Firewall prompts for network access on first run.
+	addr := net.JoinHostPort("0.0.0.0", strconv.Itoa(discovery.DefaultPort))
+	listener, err := net.Listen("tcp4", addr)
 	if err != nil {
-		listener, err = net.Listen("tcp", ":0")
+		listener, err = net.Listen("tcp4", "0.0.0.0:0")
 		if err != nil {
 			return 0, fmt.Errorf("listen for incoming transfers: %w", err)
 		}

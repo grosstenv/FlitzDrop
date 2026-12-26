@@ -98,7 +98,27 @@ func LoadOrCreateDefault() (*Config, error) {
 		return nil, err
 	}
 
-	cfg = &Config{Nickname: systemHostname(), path: path}
+	return Create(systemHostname())
+}
+
+// DefaultNickname returns the system hostname (or a safe fallback) used when
+// no nickname has been saved yet.
+func DefaultNickname() string {
+	return systemHostname()
+}
+
+// Create saves a new configuration with the supplied nickname. Blank or
+// whitespace-only nicknames fall back to the system hostname.
+func Create(nickname string) (*Config, error) {
+	path, err := Path()
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(nickname)
+	if name == "" {
+		name = systemHostname()
+	}
+	cfg := &Config{Nickname: name, path: path}
 	if err := saveFile(path, cfg); err != nil {
 		return nil, fmt.Errorf("save config: %w", err)
 	}

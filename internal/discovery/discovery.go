@@ -25,12 +25,12 @@ const (
 	InfoPath = "/info"
 	// DialTimeout is the TCP connect timeout used for each address during the
 	// parallel subnet scan.
-	DialTimeout = 150 * time.Millisecond
+	DialTimeout = 800 * time.Millisecond
 )
 
 const (
 	defaultDiscoveryTimeout = 3 * time.Second
-	responseTimeout         = 500 * time.Millisecond
+	responseTimeout         = 800 * time.Millisecond
 	maxInfoBody             = 64 << 10
 )
 
@@ -167,41 +167,176 @@ func queryPeer(parent context.Context, client *http.Client, ip string, port int)
 
 // scanTargets returns every host address (1-254) in the /24 subnet
 // containing each local IPv4 LAN address, along with the set of local
-// addresses that should be excluded from the results.
+// addresses that should be excluded from the results. Virtual adapters are
+// skipped and physical Wi-Fi/LAN subnets are ordered first.
 func scanTargets(port int) ([]scanTarget, map[string]struct{}) {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil, nil
-	}
-
 	local := make(map[string]struct{})
-	subnets := make(map[[3]byte]struct{})
+	subnetPriorities := make(map[[3]byte]int)
 
-	for _, addr := range addrs {
-		var ip net.IP
-		switch value := addr.(type) {
-		case *net.IPNet:
-			ip = value.IP
-		case *net.IPAddr:
-			ip = value.IP
+	if interfaces, err := net.Interfaces(); err == nil {
+		for _, iface := range interfaces {
+			addrs, err := iface.Addrs()
+			if err != nil {
+				continue
+			}
+			virtual := isVirtualInterface(iface.Name)
+			for _, addr := range addrs {
+				ip4 := ipv4FromAddr(addr)
+				if ip4 == nil {
+					continue
+				}
+				local[ip4.String()] = struct{}{}
+
+				if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagPointToPoint != 0 || virtual {
+					continue
+				}
+				if !isScannableIPv4(ip4) {
+					continue
+				}
+				prefix := [3]byte{ip4[0], ip4[1], ip4[2]}
+				priority := subnetPriority(ip4)
+				if existing, ok := subnetPriorities[prefix]; !ok || priority < existing {
+					subnetPriorities[prefix] = priority
+				}
+			}
 		}
-		ip4 := ip.To4()
-		if ip4 == nil {
-			continue
+	} else if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, addr := range addrs {
+			ip4 := ipv4FromAddr(addr)
+			if ip4 == nil {
+				continue
+			}
+			local[ip4.String()] = struct{}{}
+			if !isScannableIPv4(ip4) {
+				continue
+			}
+			prefix := [3]byte{ip4[0], ip4[1], ip4[2]}
+			priority := subnetPriority(ip4)
+			if existing, ok := subnetPriorities[prefix]; !ok || priority < existing {
+				subnetPriorities[prefix] = priority
+			}
 		}
-		local[ip4.String()] = struct{}{}
-		if ip4.IsLoopback() || ip4.IsUnspecified() || ip4.IsMulticast() || ip4.IsLinkLocalUnicast() {
-			continue
-		}
-		subnets[[3]byte{ip4[0], ip4[1], ip4[2]}] = struct{}{}
 	}
 
-	targets := make([]scanTarget, 0, len(subnets)*254)
-	for subnet := range subnets {
+	type subnet struct {
+		prefix   [3]byte
+		priority int
+	}
+	ordered := make([]subnet, 0, len(subnetPriorities))
+	for prefix, priority := range subnetPriorities {
+		ordered = append(ordered, subnet{prefix: prefix, priority: priority})
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].priority != ordered[j].priority {
+			return ordered[i].priority < ordered[j].priority
+		}
+		for k := 0; k < 3; k++ {
+			if ordered[i].prefix[k] != ordered[j].prefix[k] {
+				return ordered[i].prefix[k] < ordered[j].prefix[k]
+			}
+		}
+		return false
+	})
+
+	targets := make([]scanTarget, 0, len(ordered)*254)
+	for _, subnet := range ordered {
 		for host := 1; host <= 254; host++ {
-			ip := net.IPv4(subnet[0], subnet[1], subnet[2], byte(host))
+			ip := net.IPv4(subnet.prefix[0], subnet.prefix[1], subnet.prefix[2], byte(host))
 			targets = append(targets, scanTarget{ip: ip.String(), port: port})
 		}
 	}
 	return targets, local
+}
+
+func ipv4FromAddr(addr net.Addr) net.IP {
+	var ip net.IP
+	switch value := addr.(type) {
+	case *net.IPNet:
+		ip = value.IP
+	case *net.IPAddr:
+		ip = value.IP
+	default:
+		return nil
+	}
+	return ip.To4()
+}
+
+func isVirtualInterface(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return false
+	}
+	virtualTokens := []string{
+		"wsl",
+		"hyper-v",
+		"vethernet",
+		"docker",
+		"vmware",
+		"vmnet",
+		"virtualbox",
+		"vbox",
+		"host-only",
+		"virtual",
+		"loopback",
+		"tailscale",
+		"zerotier",
+		"hamachi",
+		"wireguard",
+		"wintun",
+		"openvpn",
+		"tap-windows",
+		"npcap",
+		"bluetooth",
+		"pseudo",
+		"tunnel",
+		"ipsec",
+		"virbr",
+		"veth",
+		"podman",
+		"bridge",
+	}
+	for _, token := range virtualTokens {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	// Short prefixes for Unix-style virtual/VPN adapters.
+	for _, prefix := range []string{"br-", "tun", "tap", "utun"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isScannableIPv4(ip net.IP) bool {
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return false
+	}
+	if ip4.IsLoopback() || ip4.IsUnspecified() || ip4.IsMulticast() || ip4.IsLinkLocalUnicast() {
+		return false
+	}
+	// 172.16.0.0/12 is overwhelmingly used by WSL, Hyper-V, Docker, and
+	// other virtual adapters on Windows; skip it to avoid stalled scans.
+	if ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31 {
+		return false
+	}
+	return true
+}
+
+func subnetPriority(ip net.IP) int {
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return 3
+	}
+	switch ip4[0] {
+	case 192:
+		if ip4[1] == 168 {
+			return 0
+		}
+	case 10:
+		return 1
+	}
+	return 2
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"flitzdrop/internal/config"
+	"flitzdrop/internal/install"
 	"flitzdrop/internal/tray"
 )
 
@@ -30,6 +31,13 @@ func NewRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Launching the app directly (for example by double-clicking the
+			// downloaded binary) installs it for the current user silently so
+			// context menu, SendTo, Startup, and PATH entries are ready before
+			// the tray starts.
+			if err := install.EnsureInstalled(); err != nil && cmd.ErrOrStderr() != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: automatic install failed: %v\n", err)
+			}
 			return tray.Run(cmd.Context(), appIcon, cmd.OutOrStdout())
 		},
 	}
