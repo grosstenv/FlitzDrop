@@ -19,9 +19,9 @@
 ## 🚀 Quick Start
 
 ### 1. Installation
-Download the latest binary for your operating system from the [Releases](../../releases) page:
+Download the latest binary for your operating system from the [Releases](https://github.com/grosstenv/FlitzDrop/releases) page:
 * **Windows:** Download `flitzdrop-windows-amd64.exe` and run it.
-* **Linux:** Download `flitzdrop-linux-amd64`, make it executable (`chmod +x flitzdrop-linux-amd64`), and run `./flitzdrop-linux-amd64 install`.
+* **Linux:** Download `flitzdrop-linux-amd64`, make it executable (`chmod +x flitzdrop-linux-amd64`), and run `./flitzdrop-linux-amd64 daemon`.
 * **macOS:** (Apple Silicon & Intel): Download flitzdrop-macos-arm64 (or amd64), make it executable, and remove the unsigned quarantine flag:
   -(`chmod +x flitzdrop-macos-arm64`),
   -(`xattr -d com.apple.quarantine flitzdrop-macos-arm64`)
@@ -57,7 +57,7 @@ flitzdrop uninstall
 Requires **Go 1.22+**:
 
 ```bash
-git clone https://github.com
+git clone https://github.com/grosstenv/FlitzDrop.git
 cd flitzdrop
 go build -trimpath -o flitzdrop .
 ```
