@@ -12,3 +12,10 @@ licensed; none of them uses the GPL or LGPL.
 
 The full license texts and copyright notices for each dependency are available
 in their respective repositories and module distributions.
+
+---
+
+## Lucide Icons
+- **Website:** https://lucide.dev
+- **License:** ISC License
+- **Copyright:** Copyright © 2026 Lucide Icons

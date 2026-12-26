@@ -24,8 +24,8 @@ jobs:
 
       - name: Install goversioninfo & generate Windows metadata
         run: |
-          go install github.com
-          $(go env GOPATH)/bin/goversioninfo -64 -o resource_windows_amd64.syso versioninfo.json
+          go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest
+          $(go env GOPATH)/bin/goversioninfo -64 -icon=app.ico -o resource_windows_amd64.syso versioninfo.json
 
       - name: Build binaries
         run: |
