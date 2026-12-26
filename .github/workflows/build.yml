@@ -22,11 +22,17 @@ jobs:
       - name: Run tests
         run: go test -v ./...
 
+      - name: Install goversioninfo & generate Windows metadata
+        run: |
+          go install github.com
+          $(go env GOPATH)/bin/goversioninfo -64 -o resource_windows_amd64.syso versioninfo.json
+
       - name: Build binaries
         run: |
           mkdir -p dist
           GOOS=linux GOARCH=amd64 go build -trimpath -o dist/flitzdrop-linux-amd64 .
           GOOS=windows GOARCH=amd64 go build -trimpath -o dist/flitzdrop-windows-amd64.exe .
+          rm -f resource_windows_amd64.syso
           GOOS=darwin GOARCH=arm64 go build -trimpath -o dist/flitzdrop-macos-arm64 .
           GOOS=darwin GOARCH=amd64 go build -trimpath -o dist/flitzdrop-macos-amd64 .
           sha256sum dist/* > dist/checksums.txt
