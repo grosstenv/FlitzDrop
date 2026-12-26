@@ -25,10 +25,11 @@ jobs:
       - name: Build binaries
         run: |
           mkdir -p dist
-          GOOS=linux GOARCH=amd64 go build -o dist/flitzdrop-linux-amd64 .
-          GOOS=windows GOARCH=amd64 go build -o dist/flitzdrop-windows-amd64.exe .
-          GOOS=darwin GOARCH=arm64 go build -o dist/flitzdrop-macos-arm64 .
-          GOOS=darwin GOARCH=amd64 go build -o dist/flitzdrop-macos-amd64 .
+          GOOS=linux GOARCH=amd64 go build -trimpath -o dist/flitzdrop-linux-amd64 .
+          GOOS=windows GOARCH=amd64 go build -trimpath -o dist/flitzdrop-windows-amd64.exe .
+          GOOS=darwin GOARCH=arm64 go build -trimpath -o dist/flitzdrop-macos-arm64 .
+          GOOS=darwin GOARCH=amd64 go build -trimpath -o dist/flitzdrop-macos-amd64 .
+          sha256sum dist/* > dist/checksums.txt
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
