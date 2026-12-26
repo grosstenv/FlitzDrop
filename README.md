@@ -20,7 +20,7 @@
 
 ### 1. Installation
 Download the latest binary for your operating system from the [Releases](https://github.com/grosstenv/FlitzDrop/releases) page:
-* **Windows:** Download `flitzdrop-windows-amd64.exe` and run it.
+* **Windows:** Download `flitzdrop-windows-amd64.exe` and run it. (Windows Defender flags this, but it is a false positive. You can scan it on VirusTotal if you wish.)
 * **Linux:** Download `flitzdrop-linux-amd64`, make it executable (`chmod +x flitzdrop-linux-amd64`), and run `./flitzdrop-linux-amd64 daemon`.
 * **macOS:** (Apple Silicon & Intel): Download flitzdrop-macos-arm64 (or amd64), make it executable, and remove the unsigned quarantine flag:
   -(`chmod +x flitzdrop-macos-arm64`),
