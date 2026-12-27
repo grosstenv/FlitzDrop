@@ -17,7 +17,7 @@ import (
 )
 
 // DefaultTimeout is the default TCP discovery duration.
-const DefaultTimeout = 3 * time.Second
+const DefaultTimeout = 6 * time.Second
 
 // ErrCanceled is returned when the user dismisses a picker dialog.
 var ErrCanceled = errors.New("send canceled")

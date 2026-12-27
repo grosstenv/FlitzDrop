@@ -31,8 +31,7 @@ var (
 	procSetFocus               = user32.NewProc("SetFocus")
 	procSetProcessDPI          = user32.NewProc("SetProcessDpiAwarenessContext")
 	procSetProcessDPIAware     = user32.NewProc("SetProcessDPIAware")
-	procGetProcessWinsta       = user32.NewProc("GetProcessWindowStation")
-	procGetUserObjectInfoW     = user32.NewProc("GetUserObjectInformationW")
+	procGetDesktopWindow       = user32.NewProc("GetDesktopWindow")
 	procGetOpenFileNameW       = comdlg32.NewProc("GetOpenFileNameW")
 	procCommDlgExtError        = comdlg32.NewProc("CommDlgExtendedError")
 	procInitCommonCtrls        = comctl32.NewProc("InitCommonControlsEx")
@@ -190,24 +189,8 @@ const (
 // Available reports whether an interactive Windows desktop session can show
 // native dialogs.
 func Available() bool {
-	hwinsta, _, _ := procGetProcessWinsta.Call()
-	if hwinsta == 0 {
-		return false
-	}
-	var flags userObjectFlags
-	var needed uint32
-	ok, _, _ := procGetUserObjectInfoW.Call(
-		hwinsta,
-		uoiFlags,
-		uintptr(unsafe.Pointer(&flags)),
-		unsafe.Sizeof(flags),
-		uintptr(unsafe.Pointer(&needed)),
-	)
-	runtime.KeepAlive(&flags)
-	if ok == 0 {
-		return false
-	}
-	return flags.flags&wsfVisible != 0
+	hwnd, _, _ := procGetDesktopWindow.Call()
+	return hwnd != 0
 }
 
 func beginNativeUI() (uintptr, bool) {
@@ -644,10 +627,17 @@ func (b *dialogTemplateBuilder) u32(v uint32) {
 }
 
 func (b *dialogTemplateBuilder) str(s string) {
+	b.align2()
 	for _, unit := range utf16.Encode([]rune(s)) {
 		b.u16(unit)
 	}
 	b.u16(0)
+}
+
+func (b *dialogTemplateBuilder) align2() {
+	for len(b.data)%2 != 0 {
+		b.data = append(b.data, 0)
+	}
 }
 
 func (b *dialogTemplateBuilder) align4() {
