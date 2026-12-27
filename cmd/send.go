@@ -23,11 +23,13 @@ func newSendCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
 			if len(args) == 1 {
-				notify := sendUsesNativeDialogs()
+				if sendUsesNativeDialogs() {
+					return desktop.RunSendWindow(cmd.Context(), appIcon, args[0], out)
+				}
 				err := sendflow.Interactive(args[0], sendflow.Options{
 					Timeout: timeout,
 					Out:     out,
-					Notify:  notify,
+					Notify:  false,
 				})
 				if errors.Is(err, sendflow.ErrCanceled) {
 					return nil
