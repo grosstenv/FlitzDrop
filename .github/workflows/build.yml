@@ -36,7 +36,7 @@ jobs:
         run: |
           mkdir -p dist
           GOOS=linux GOARCH=amd64 go build -trimpath -o dist/flitzdrop-linux-amd64 .
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-H=windowsgui" -o dist/flitzdrop-windows-amd64.exe .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H=windowsgui" -o dist/flitzdrop-windows-amd64.exe .
           rm -f resource_windows_amd64.syso
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o dist/flitzdrop-macos-arm64 .
           CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -o dist/flitzdrop-macos-amd64 .

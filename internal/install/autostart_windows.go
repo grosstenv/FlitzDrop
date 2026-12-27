@@ -3,113 +3,91 @@
 package install
 
 import (
-	"encoding/base64"
-	"encoding/binary"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"syscall"
-	"unicode/utf16"
+	"strings"
+
+	"golang.org/x/sys/windows/registry"
 )
 
-func windowsAppDataDir() (string, error) {
-	appData := os.Getenv("APPDATA")
-	if appData == "" {
-		dir, err := os.UserConfigDir()
-		if err != nil {
-			return "", fmt.Errorf("determine AppData directory: %w", err)
-		}
-		appData = dir
-	}
-	return appData, nil
-}
+const (
+	runKeyPath   = `Software\Microsoft\Windows\CurrentVersion\Run`
+	runValueName = "FlitzDrop"
+)
 
-func autostartPath() (string, error) {
-	appData, err := windowsAppDataDir()
+func installAutostart(binaryPath string) error {
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
 	if err != nil {
-		return "", err
+		return fmt.Errorf("open startup registry key: %w", err)
 	}
-	return filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "FlitzDrop.lnk"), nil
-}
+	defer key.Close()
 
-func sendToShortcutPath() (string, error) {
-	appData, err := windowsAppDataDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(appData, "Microsoft", "Windows", "SendTo", "FlitzDrop.lnk"), nil
-}
-
-func enableAutostartFor(executablePath string) error {
-	path, err := autostartPath()
-	if err != nil {
-		return err
-	}
-	return createWindowsShortcut(path, executablePath, "", filepath.Dir(executablePath), "FlitzDrop")
-}
-
-func disableAutostart() error {
-	path, err := autostartPath()
-	if err != nil {
-		return err
-	}
-	return removeFile(path)
-}
-
-// createWindowsShortcut writes a .lnk file using the built-in WScript.Shell
-// COM automation. All user-supplied strings are passed as base64 environment
-// variables so paths with spaces or quotes are handled safely.
-func createWindowsShortcut(lnkPath, targetPath, arguments, workingDir, description string) error {
-	if err := os.MkdirAll(filepath.Dir(lnkPath), 0o755); err != nil {
-		return err
-	}
-
-	const script = `$decode = {
-    param([string]$value)
-    [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value))
-}
-$ws = New-Object -ComObject WScript.Shell
-$shortcut = $ws.CreateShortcut((& $decode $env:FLITZDROP_LNK))
-$shortcut.TargetPath = (& $decode $env:FLITZDROP_TARGET)
-$shortcut.Arguments = (& $decode $env:FLITZDROP_ARGS)
-$shortcut.WorkingDirectory = (& $decode $env:FLITZDROP_WORKDIR)
-$shortcut.Description = (& $decode $env:FLITZDROP_DESC)
-$shortcut.IconLocation = (& $decode $env:FLITZDROP_ICON)
-$shortcut.Save()
-`
-	cmd := exec.Command(
-		"powershell.exe",
-		"-NoProfile",
-		"-NonInteractive",
-		"-ExecutionPolicy", "Bypass",
-		"-WindowStyle", "Hidden",
-		"-EncodedCommand", encodeWindowsPowerShell(script),
-	)
-	cmd.Env = append(os.Environ(),
-		"FLITZDROP_LNK="+base64.StdEncoding.EncodeToString([]byte(lnkPath)),
-		"FLITZDROP_TARGET="+base64.StdEncoding.EncodeToString([]byte(targetPath)),
-		"FLITZDROP_ARGS="+base64.StdEncoding.EncodeToString([]byte(arguments)),
-		"FLITZDROP_WORKDIR="+base64.StdEncoding.EncodeToString([]byte(workingDir)),
-		"FLITZDROP_DESC="+base64.StdEncoding.EncodeToString([]byte(description)),
-		"FLITZDROP_ICON="+base64.StdEncoding.EncodeToString([]byte(targetPath+",0")),
-	)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if output, err := cmd.CombinedOutput(); err != nil {
-		message := string(output)
-		if message == "" {
-			return err
-		}
-		return fmt.Errorf("%w: %s", err, message)
+	if err := key.SetStringValue(runValueName, `"`+binaryPath+`"`); err != nil {
+		return fmt.Errorf("write startup registry value: %w", err)
 	}
 	return nil
 }
 
-func encodeWindowsPowerShell(script string) string {
-	codeUnits := utf16.Encode([]rune(script))
-	data := make([]byte, len(codeUnits)*2)
-	for index, codeUnit := range codeUnits {
-		binary.LittleEndian.PutUint16(data[index*2:], codeUnit)
+func uninstallAutostart() error {
+	key, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
+	if err != nil {
+		if err == registry.ErrNotExist {
+			return nil
+		}
+		return fmt.Errorf("open startup registry key: %w", err)
 	}
-	return base64.StdEncoding.EncodeToString(data)
+	defer key.Close()
+
+	if err := key.DeleteValue(runValueName); err != nil && err != registry.ErrNotExist {
+		return fmt.Errorf("remove startup registry value: %w", err)
+	}
+	return nil
+}
+
+func installSendTo(binaryPath string) error {
+	sendToDir, err := windowsSendToDir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(sendToDir, 0o755); err != nil {
+		return fmt.Errorf("create SendTo directory: %w", err)
+	}
+
+	// Clean up any legacy .lnk shortcut if present.
+	_ = os.Remove(filepath.Join(sendToDir, "FlitzDrop.lnk"))
+
+	cmdPath := filepath.Join(sendToDir, "FlitzDrop.cmd")
+	escaped := strings.ReplaceAll(binaryPath, "%", "%%")
+	content := "@echo off\r\nstart \"\" \"" + escaped + "\" send \"%~1\"\r\n"
+	if err := os.WriteFile(cmdPath, []byte(content), 0o644); err != nil {
+		return fmt.Errorf("write SendTo launcher: %w", err)
+	}
+	return nil
+}
+
+func uninstallSendTo() error {
+	sendToDir, err := windowsSendToDir()
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"FlitzDrop.lnk", "FlitzDrop.cmd"} {
+		path := filepath.Join(sendToDir, name)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func windowsSendToDir() (string, error) {
+	appData := strings.TrimSpace(os.Getenv("APPDATA"))
+	if appData == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("determine home directory: %w", err)
+		}
+		appData = filepath.Join(home, "AppData", "Roaming")
+	}
+	return filepath.Join(appData, "Microsoft", "Windows", "SendTo"), nil
 }
