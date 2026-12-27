@@ -61,13 +61,13 @@ jobs:
           install: mingw-w64-x86_64-gcc
 
       - name: Run tests
-        shell: msys2 {0}
+        shell: pwsh
         env:
           CGO_ENABLED: "1"
         run: go test -v ./...
 
       - name: Build Windows binary natively
-        shell: msys2 {0}
+        shell: pwsh
         env:
           CGO_ENABLED: "1"
           GOOS: windows
@@ -76,7 +76,7 @@ jobs:
           mkdir -p dist
           go run github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0 -64 -icon=app.ico -o resource_windows_amd64.syso versioninfo.json
           go build -ldflags="-H=windowsgui" -o dist/flitzdrop-windows-amd64.exe .
-          rm -f resource_windows_amd64.syso
+          Remove-Item -Force -ErrorAction SilentlyContinue resource_windows_amd64.syso
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
