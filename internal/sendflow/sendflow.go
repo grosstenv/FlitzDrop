@@ -117,6 +117,10 @@ func SendNamed(targetName, localPath string, timeout time.Duration, out io.Write
 // Interactive discovers nearby devices, lets the user choose a target using
 // the native OS peer picker, and sends localPath immediately.
 func Interactive(localPath string, opts Options) error {
+	if f, err := os.OpenFile(filepath.Join(os.TempDir(), "flitzdrop-debug.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+		fmt.Fprintf(f, "[%s] sendflow.Interactive raw=%q notify=%v\n", time.Now().Format("15:04:05.000"), localPath, opts.Notify)
+		f.Close()
+	}
 	out := ensureWriter(opts.Out)
 	if opts.Timeout <= 0 {
 		opts.Timeout = DefaultTimeout

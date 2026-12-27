@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -87,6 +89,18 @@ func newRenameCmd() *cobra.Command {
 }
 
 // Execute runs the FlitzDrop CLI.
+func debugLog(format string, args ...any) {
+	f, err := os.OpenFile(filepath.Join(os.TempDir(), "flitzdrop-debug.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "[%s] pid=%d args=%q: "+format+"\n", append([]any{time.Now().Format("15:04:05.000"), os.Getpid(), os.Args}, args...)...)
+}
+
 func Execute() error {
-	return NewRootCmd().Execute()
+	debugLog("Execute started")
+	err := NewRootCmd().Execute()
+	debugLog("Execute finished err=%v", err)
+	return err
 }
