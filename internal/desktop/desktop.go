@@ -100,7 +100,6 @@ func Run(ctx context.Context, icon []byte, out io.Writer) error {
 
 	if desk, ok := fyneApp.(fynedesktop.App); ok {
 		desk.SetSystemTrayMenu(uiState.trayMenu())
-		desk.SetSystemTrayWindow(window)
 		desk.SetSystemTrayIcon(resource)
 	}
 
