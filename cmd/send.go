@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"flitzdrop/internal/desktop"
 	"flitzdrop/internal/sendflow"
 )
 
