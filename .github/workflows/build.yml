@@ -54,11 +54,9 @@ jobs:
           go-version-file: go.mod
 
       - name: Install MinGW C compiler for Fyne CGO
-        uses: msys2/setup-msys2@v2
+        uses: egor-tensin/setup-mingw@v2
         with:
-          msystem: MINGW64
-          update: true
-          install: mingw-w64-x86_64-gcc
+          platform: x64
 
       - name: Run tests
         shell: pwsh
