@@ -51,12 +51,6 @@ func Run(ctx context.Context, icon []byte, out io.Writer) error {
 	fmt.Fprintf(out, "FlitzDrop started as %q on HTTP port %d.\n", cfg.Nickname, instance.Port())
 	fmt.Fprintf(out, "Receiving files in: %s\n", instance.DownloadsDir())
 
-	// Run one quiet background discovery pass on startup so Wi-Fi ARP caches
-	// are populated without continuous background scanning loops.
-	go func() {
-		_, _ = discovery.DiscoverPeers(4 * time.Second)
-	}()
-
 	var shutdownOnce sync.Once
 	shutdown := func() {
 		shutdownOnce.Do(func() {
@@ -69,6 +63,9 @@ func Run(ctx context.Context, icon []byte, out io.Writer) error {
 
 	onReady := func() {
 		setupTray(cfg, instance, icon, out)
+		go func() {
+			_ = ui.ShowInfo("Welcome to FlitzDrop", fmt.Sprintf("FlitzDrop is active as %q.\n\nLook for the FlitzDrop icon in your system tray (near the clock) or right-click any file to send.", cfg.Nickname))
+		}()
 	}
 	onExit := func() {
 		shutdown()
