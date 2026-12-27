@@ -16,7 +16,11 @@ const (
 	runValueName = "FlitzDrop"
 )
 
-func installAutostart(binaryPath string) error {
+func autostartPath() (string, error) {
+	return `HKCU\` + runKeyPath + `\` + runValueName, nil
+}
+
+func enableAutostartFor(binaryPath string) error {
 	key, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
 	if err != nil {
 		return fmt.Errorf("open startup registry key: %w", err)
@@ -29,7 +33,7 @@ func installAutostart(binaryPath string) error {
 	return nil
 }
 
-func uninstallAutostart() error {
+func disableAutostart() error {
 	key, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
 	if err != nil {
 		if err == registry.ErrNotExist {
@@ -45,42 +49,7 @@ func uninstallAutostart() error {
 	return nil
 }
 
-func installSendTo(binaryPath string) error {
-	sendToDir, err := windowsSendToDir()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(sendToDir, 0o755); err != nil {
-		return fmt.Errorf("create SendTo directory: %w", err)
-	}
-
-	// Clean up any legacy .lnk shortcut if present.
-	_ = os.Remove(filepath.Join(sendToDir, "FlitzDrop.lnk"))
-
-	cmdPath := filepath.Join(sendToDir, "FlitzDrop.cmd")
-	escaped := strings.ReplaceAll(binaryPath, "%", "%%")
-	content := "@echo off\r\nstart \"\" \"" + escaped + "\" send \"%~1\"\r\n"
-	if err := os.WriteFile(cmdPath, []byte(content), 0o644); err != nil {
-		return fmt.Errorf("write SendTo launcher: %w", err)
-	}
-	return nil
-}
-
-func uninstallSendTo() error {
-	sendToDir, err := windowsSendToDir()
-	if err != nil {
-		return err
-	}
-	for _, name := range []string{"FlitzDrop.lnk", "FlitzDrop.cmd"} {
-		path := filepath.Join(sendToDir, name)
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove %s: %w", name, err)
-		}
-	}
-	return nil
-}
-
-func windowsSendToDir() (string, error) {
+func sendToShortcutPath() (string, error) {
 	appData := strings.TrimSpace(os.Getenv("APPDATA"))
 	if appData == "" {
 		home, err := os.UserHomeDir()
@@ -89,5 +58,24 @@ func windowsSendToDir() (string, error) {
 		}
 		appData = filepath.Join(home, "AppData", "Roaming")
 	}
-	return filepath.Join(appData, "Microsoft", "Windows", "SendTo"), nil
+	return filepath.Join(appData, "Microsoft", "Windows", "SendTo", "FlitzDrop.cmd"), nil
+}
+
+func createWindowsShortcut(shortcutPath, targetPath, arguments, workingDir, description string) error {
+	dir := filepath.Dir(shortcutPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create shortcut directory: %w", err)
+	}
+	_ = os.Remove(filepath.Join(dir, "FlitzDrop.lnk"))
+
+	escapedTarget := strings.ReplaceAll(targetPath, "%", "%%")
+	cmdLine := `start "" "` + escapedTarget + `"`
+	if strings.TrimSpace(arguments) != "" {
+		cmdLine += " " + strings.ReplaceAll(arguments, "%1", "%~1")
+	}
+	content := "@echo off\r\n" + cmdLine + "\r\n"
+	if err := os.WriteFile(shortcutPath, []byte(content), 0o644); err != nil {
+		return fmt.Errorf("write SendTo launcher: %w", err)
+	}
+	return nil
 }
