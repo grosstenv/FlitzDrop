@@ -1,5 +1,5 @@
-// Package ui provides lightweight native OS dialogs used by the tray and the
-// interactive send flow.
+// Package ui provides Fyne-based cross-platform dialogs used by the
+// interactive send flow and the application launcher.
 package ui
 
 import (

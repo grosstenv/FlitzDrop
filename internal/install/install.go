@@ -125,12 +125,7 @@ func Uninstall() error {
 
 // IsAutostartEnabled reports whether the user-level autostart entry exists.
 func IsAutostartEnabled() bool {
-	path, err := autostartPath()
-	if err != nil {
-		return false
-	}
-	_, err = os.Stat(path)
-	return err == nil
+	return isAutostartEnabled()
 }
 
 // EnableAutostart creates the user-level autostart entry. It prefers the

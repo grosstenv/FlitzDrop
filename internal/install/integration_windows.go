@@ -5,7 +5,6 @@ package install
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -37,8 +36,8 @@ func enableIntegration(executablePath string) error {
 	if err != nil {
 		return err
 	}
-	// The "send" argument makes Windows invoke: flitzdrop.exe send "<file>".
-	if err := createWindowsShortcut(sendToPath, executablePath, "send", filepath.Dir(executablePath), "Send with FlitzDrop"); err != nil {
+	// The launcher invokes: flitzdrop.exe send "<file>".
+	if err := createSendToCmd(sendToPath, executablePath); err != nil {
 		return err
 	}
 	return nil

@@ -41,3 +41,12 @@ func disableAutostart() error {
 	}
 	return removeFile(path)
 }
+
+func isAutostartEnabled() bool {
+	path, err := autostartPath()
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}

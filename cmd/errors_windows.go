@@ -11,7 +11,7 @@ import (
 
 // ReportError shows an unhandled error to the user. The Windows binary uses
 // the GUI subsystem (-H=windowsgui), so stderr is not visible when launched
-// from Explorer; use a native Win32 message box instead of exiting silently.
+// from Explorer; use the shared cross-platform Fyne dialog instead of exiting silently.
 func ReportError(err error) {
 	if err == nil || ui.IsReported(err) {
 		return
@@ -24,7 +24,7 @@ func ReportError(err error) {
 }
 
 // notifyInstallWarning shows a non-fatal automatic-install failure using the
-// native Win32 dialog when a desktop session is available.
+// cross-platform Fyne dialog when a desktop session is available.
 func notifyInstallWarning(err error) {
 	if err == nil || ui.IsReported(err) || !ui.Available() {
 		return

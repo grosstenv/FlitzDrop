@@ -8,7 +8,7 @@ on:
     branches: [ "main" ]
 
 jobs:
-  build-unix:
+  build-linux:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -19,25 +19,27 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Install Linux tray dependencies
+      - name: Install Linux GUI dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libayatana-appindicator3-dev libgtk-3-dev
+          sudo apt-get install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev
 
       - name: Run tests
         run: go test -v ./...
 
-      - name: Build Linux & macOS binaries
+      - name: Build Linux binary
+        env:
+          CGO_ENABLED: "1"
+          GOOS: linux
+          GOARCH: amd64
         run: |
           mkdir -p dist
-          GOOS=linux GOARCH=amd64 go build -trimpath -o dist/flitzdrop-linux-amd64 .
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o dist/flitzdrop-macos-arm64 .
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -o dist/flitzdrop-macos-amd64 .
+          go build -trimpath -o dist/flitzdrop-linux-amd64 .
 
-      - name: Upload Unix artifacts
+      - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
-          name: unix-binaries
+          name: linux-binary
           path: dist/
 
   build-windows:
@@ -51,20 +53,30 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Install MinGW C compiler for Fyne CGO
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+
       - name: Run tests
+        shell: msys2 {0}
+        env:
+          CGO_ENABLED: "1"
         run: go test -v ./...
 
       - name: Build Windows binary natively
-        shell: pwsh
+        shell: msys2 {0}
+        env:
+          CGO_ENABLED: "1"
+          GOOS: windows
+          GOARCH: amd64
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $slash = [char]47
-          $pkg = "github.com" + $slash + "josephspurrier" + $slash + "goversioninfo" + $slash + "cmd" + $slash + "goversioninfo@latest"
-          go run $pkg -64 -icon=app.ico -o resource_windows_amd64.syso versioninfo.json
-          $env:GOOS = "windows"
-          $env:GOARCH = "amd64"
+          mkdir -p dist
+          go run github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0 -64 -icon=app.ico -o resource_windows_amd64.syso versioninfo.json
           go build -ldflags="-H=windowsgui" -o dist/flitzdrop-windows-amd64.exe .
-          Remove-Item -Force -ErrorAction SilentlyContinue resource_windows_amd64.syso
+          rm -f resource_windows_amd64.syso
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
@@ -72,23 +84,60 @@ jobs:
           name: windows-binary
           path: dist/
 
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests
+        env:
+          CGO_ENABLED: "1"
+        run: go test -v ./...
+
+      - name: Build macOS binary
+        env:
+          CGO_ENABLED: "1"
+          GOOS: darwin
+        run: |
+          mkdir -p dist
+          arch="$(go env GOARCH)"
+          go build -trimpath -o "dist/flitzdrop-macos-${arch}" .
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-binary
+          path: dist/
+
   release:
-    needs: [build-unix, build-windows]
+    needs: [build-linux, build-windows, build-macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download Unix artifacts
+      - name: Download Linux artifact
         uses: actions/download-artifact@v4
         with:
-          name: unix-binaries
+          name: linux-binary
           path: dist/
 
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
           name: windows-binary
+          path: dist/
+
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-binary
           path: dist/
 
       - name: Generate checksums

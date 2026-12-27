@@ -17,7 +17,7 @@ import (
 )
 
 // DefaultTimeout is the default TCP discovery duration.
-const DefaultTimeout = 6 * time.Second
+const DefaultTimeout = 5 * time.Second
 
 // ErrCanceled is returned when the user dismisses a picker dialog.
 var ErrCanceled = errors.New("send canceled")
@@ -26,8 +26,8 @@ var ErrCanceled = errors.New("send canceled")
 type Options struct {
 	Timeout time.Duration
 	Out     io.Writer
-	// Notify shows native dialog feedback for errors and successful sends.
-	// It is enabled by the tray and by GUI-launched context menu sends.
+	// Notify shows Fyne dialog feedback for errors and successful sends.
+	// It is enabled for GUI-launched context menu sends.
 	Notify bool
 }
 

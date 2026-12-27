@@ -1,25 +1,35 @@
-package tray
+package desktop
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/binary"
-	"runtime"
+
+	"fyne.io/fyne/v2"
 )
+
+// appID is shared by the Fyne application and desktop integrations.
+const appID = "io.flitzdrop.app"
+
+// embeddedIconPNG is the 256x256 PNG payload extracted from app.ico so that
+// Fyne can render the application and system tray icon on every platform.
+//
+//go:embed icon.png
+var embeddedIconPNG []byte
 
 var pngSignature = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
 
-// platformIcon returns the icon bytes in the format expected by systray on
-// the current platform. Windows accepts the .ico directly; Linux and macOS
-// decode images with Go's image package, so the PNG payload embedded inside
-// the ICO container is extracted.
-func platformIcon(icon []byte) []byte {
-	if runtime.GOOS == "windows" {
-		return icon
-	}
+// appIcon returns the Fyne resource used by the window, task switcher and
+// system tray. An icon supplied by main (app.ico) is preferred when it contains
+// a PNG payload; otherwise the embedded PNG copy is used.
+func appIcon(icon []byte) fyne.Resource {
+	data := embeddedIconPNG
 	if png, ok := pngFromICO(icon); ok {
-		return png
+		data = png
+	} else if bytes.HasPrefix(icon, pngSignature) {
+		data = icon
 	}
-	return icon
+	return fyne.NewStaticResource("flitzdrop.png", data)
 }
 
 func pngFromICO(data []byte) ([]byte, bool) {
@@ -29,6 +39,7 @@ func pngFromICO(data []byte) ([]byte, bool) {
 	if len(data) < 6 {
 		return nil, false
 	}
+
 	reserved := binary.LittleEndian.Uint16(data[0:2])
 	iconType := binary.LittleEndian.Uint16(data[2:4])
 	count := int(binary.LittleEndian.Uint16(data[4:6]))

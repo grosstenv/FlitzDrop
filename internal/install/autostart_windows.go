@@ -49,6 +49,17 @@ func disableAutostart() error {
 	return nil
 }
 
+func isAutostartEnabled() bool {
+	key, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer key.Close()
+
+	value, _, err := key.GetStringValue(runValueName)
+	return err == nil && strings.TrimSpace(value) != ""
+}
+
 func sendToShortcutPath() (string, error) {
 	appData := strings.TrimSpace(os.Getenv("APPDATA"))
 	if appData == "" {
@@ -61,19 +72,18 @@ func sendToShortcutPath() (string, error) {
 	return filepath.Join(appData, "Microsoft", "Windows", "SendTo", "FlitzDrop.cmd"), nil
 }
 
-func createWindowsShortcut(shortcutPath, targetPath, arguments, workingDir, description string) error {
+// createSendToCmd writes a plain batch launcher for the Windows "Send to"
+// menu. No PowerShell, VBScript, or encoded payloads are used.
+func createSendToCmd(shortcutPath, targetPath string) error {
 	dir := filepath.Dir(shortcutPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create shortcut directory: %w", err)
+		return fmt.Errorf("create SendTo directory: %w", err)
 	}
+	// Remove the legacy .lnk launcher from older versions if present.
 	_ = os.Remove(filepath.Join(dir, "FlitzDrop.lnk"))
 
 	escapedTarget := strings.ReplaceAll(targetPath, "%", "%%")
-	cmdLine := `start "" "` + escapedTarget + `"`
-	if strings.TrimSpace(arguments) != "" {
-		cmdLine += " " + strings.ReplaceAll(arguments, "%1", "%~1")
-	}
-	content := "@echo off\r\n" + cmdLine + "\r\n"
+	content := "@echo off\r\nstart \"\" \"" + escapedTarget + "\" send \"%~1\"\r\n"
 	if err := os.WriteFile(shortcutPath, []byte(content), 0o644); err != nil {
 		return fmt.Errorf("write SendTo launcher: %w", err)
 	}

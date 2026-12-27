@@ -10,13 +10,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"flitzdrop/internal/config"
+	"flitzdrop/internal/desktop"
 	"flitzdrop/internal/install"
-	"flitzdrop/internal/tray"
 )
 
 var appIcon []byte
 
-// SetAppIcon supplies the embedded application icon used by the system tray.
+// SetAppIcon supplies the embedded application icon used by the desktop app.
 func SetAppIcon(icon []byte) {
 	appIcon = icon
 }
@@ -34,14 +34,14 @@ func NewRootCmd() *cobra.Command {
 			// Launching the app directly (for example by double-clicking the
 			// downloaded binary) installs it for the current user silently so
 			// context menu, SendTo, Startup, and PATH entries are ready before
-			// the tray starts.
+			// the desktop app and tray start.
 			if err := install.EnsureInstalled(); err != nil {
 				if cmd.ErrOrStderr() != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "Warning: automatic install failed: %v\n", err)
 				}
 				notifyInstallWarning(err)
 			}
-			return tray.Run(cmd.Context(), appIcon, cmd.OutOrStdout())
+			return desktop.Run(cmd.Context(), appIcon, cmd.OutOrStdout())
 		},
 	}
 

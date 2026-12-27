@@ -15,3 +15,7 @@ func enableAutostartFor(_ string) error {
 func disableAutostart() error {
 	return nil
 }
+
+func isAutostartEnabled() bool {
+	return false
+}

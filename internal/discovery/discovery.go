@@ -25,14 +25,16 @@ const (
 	InfoPath = "/info"
 	// DialTimeout is the TCP connect timeout used for each address during the
 	// parallel HTTP /info scan.
-	DialTimeout = 1000 * time.Millisecond
+	DialTimeout = 800 * time.Millisecond
 )
 
 const (
-	defaultDiscoveryTimeout = 7 * time.Second
-	responseTimeout         = 800 * time.Millisecond
-	maxConcurrentScans      = 64
-	maxInfoBody             = 64 << 10
+	defaultDiscoveryTimeout = 5 * time.Second
+	// DefaultTimeout is the default duration of one single-pass peer scan.
+	DefaultTimeout     = defaultDiscoveryTimeout
+	responseTimeout    = 800 * time.Millisecond
+	maxConcurrentScans = 64
+	maxInfoBody        = 64 << 10
 )
 
 // Peer represents a FlitzDrop device discovered on the local network.

@@ -2,10 +2,12 @@ package main
 
 import (
 	_ "embed"
+	"fmt"
 	"os"
 	"runtime"
 
 	"flitzdrop/cmd"
+	"flitzdrop/internal/ui"
 )
 
 func init() {
@@ -16,6 +18,14 @@ func init() {
 var appIcon []byte
 
 func main() {
+	if handled, err := ui.RunHelper(os.Args[1:]); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
 	cmd.SetAppIcon(appIcon)
 	if err := cmd.Execute(); err != nil {
 		cmd.ReportError(err)
