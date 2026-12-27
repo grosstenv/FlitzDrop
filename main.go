@@ -3,9 +3,14 @@ package main
 import (
 	_ "embed"
 	"os"
+	"runtime"
 
 	"flitzdrop/cmd"
 )
+
+func init() {
+	runtime.LockOSThread()
+}
 
 //go:embed app.ico
 var appIcon []byte

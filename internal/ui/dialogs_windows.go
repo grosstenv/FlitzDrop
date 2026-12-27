@@ -3,7 +3,6 @@
 package ui
 
 import (
-	"errors"
 	"fmt"
 	"runtime"
 	"sync"
@@ -17,38 +16,85 @@ import (
 var (
 	user32   = syscall.NewLazyDLL("user32.dll")
 	comdlg32 = syscall.NewLazyDLL("comdlg32.dll")
-	comctl32 = syscall.NewLazyDLL("comctl32.dll")
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 
-	procMessageBoxW            = user32.NewProc("MessageBoxW")
-	procDialogBoxIndirectParam = user32.NewProc("DialogBoxIndirectParamW")
-	procEndDialog              = user32.NewProc("EndDialog")
-	procGetDlgItem             = user32.NewProc("GetDlgItem")
-	procSetDlgItemTextW        = user32.NewProc("SetDlgItemTextW")
-	procSendMessageW           = user32.NewProc("SendMessageW")
-	procSetFocus               = user32.NewProc("SetFocus")
-	procSetProcessDPI          = user32.NewProc("SetProcessDpiAwarenessContext")
-	procSetProcessDPIAware     = user32.NewProc("SetProcessDPIAware")
-	procGetDesktopWindow       = user32.NewProc("GetDesktopWindow")
-	procGetOpenFileNameW       = comdlg32.NewProc("GetOpenFileNameW")
-	procCommDlgExtError        = comdlg32.NewProc("CommDlgExtendedError")
-	procInitCommonCtrls        = comctl32.NewProc("InitCommonControlsEx")
-	procGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
+	procMessageBoxW          = user32.NewProc("MessageBoxW")
+	procGetDesktopWindow     = user32.NewProc("GetDesktopWindow")
+	procRegisterClassExW     = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW      = user32.NewProc("CreateWindowExW")
+	procDefWindowProcW       = user32.NewProc("DefWindowProcW")
+	procShowWindow           = user32.NewProc("ShowWindow")
+	procUpdateWindow         = user32.NewProc("UpdateWindow")
+	procDestroyWindow        = user32.NewProc("DestroyWindow")
+	procGetMessageW          = user32.NewProc("GetMessageW")
+	procTranslateMessage     = user32.NewProc("TranslateMessage")
+	procDispatchMessageW     = user32.NewProc("DispatchMessageW")
+	procPostQuitMessage      = user32.NewProc("PostQuitMessage")
+	procSendMessageW         = user32.NewProc("SendMessageW")
+	procGetWindowTextW       = user32.NewProc("GetWindowTextW")
+	procGetWindowTextLengthW = user32.NewProc("GetWindowTextLengthW")
+	procSetFocus             = user32.NewProc("SetFocus")
+	procGetSystemMetrics     = user32.NewProc("GetSystemMetrics")
+	procGetOpenFileNameW     = comdlg32.NewProc("GetOpenFileNameW")
+	procGetModuleHandleW     = kernel32.NewProc("GetModuleHandleW")
+	procGetStockObject       = syscall.NewLazyDLL("gdi32.dll").NewProc("GetStockObject")
 )
 
-var (
-	dialogMu         sync.Mutex
-	dialogRunMu      sync.Mutex
-	dialogStates     = make(map[uintptr]*dialogState)
-	dialogInitStates = make(map[uintptr]*dialogState)
-	nextDialogID     uintptr
-	dialogProc       = syscall.NewCallback(handleDialogMessage)
-)
+const (
+	wsOverlapped  = 0x00000000
+	wsCaption     = 0x00C00000
+	wsSysMenu     = 0x00080000
+	wsVisible     = 0x10000000
+	wsChild       = 0x40000000
+	wsTabStop     = 0x00010000
+	wsBorder      = 0x00800000
+	wsVScroll     = 0x00200000
+	wsExTopmost   = 0x00000008
+	wsExClientEdg = 0x00000200
+	esAutoH       = 0x00000080
+	bsDefPushBtn  = 0x00000001
+	bsPushBtn     = 0x00000000
+	lbsNotify     = 0x00000001
+	lbsNoInt      = 0x00000100
 
-type initCommonControlsEx struct {
-	dwSize uint32
-	dwICC  uint32
-}
+	swShow = 5
+
+	wmCreate  = 0x0001
+	wmDestroy = 0x0002
+	wmClose   = 0x0010
+	wmSetFont = 0x0030
+	wmCommand = 0x0111
+
+	emSetSel    = 0x00B1
+	lbAddString = 0x0180
+	lbSetCurSel = 0x0186
+	lbGetCurSel = 0x0188
+	lbnDblClk   = 2
+
+	defaultGUIFont = 17
+	smCXScreen     = 0
+	smCYScreen     = 1
+
+	idOK     = 1
+	idCancel = 2
+	idEdit   = 101
+	idList   = 102
+
+	mbOK              = 0x00000000
+	mbYesNo           = 0x00000004
+	mbIconError       = 0x00000010
+	mbIconQuestion    = 0x00000020
+	mbIconInformation = 0x00000040
+	mbSetForeground   = 0x00010000
+	mbTopmost         = 0x00040000
+	idYes             = 6
+
+	ofnNoChangeDir   = 0x00000008
+	ofnHideReadOnly  = 0x00000004
+	ofnPathMustExist = 0x00000800
+	ofnFileMustExist = 0x00001000
+	ofnExplorer      = 0x00080000
+)
 
 type openFileName struct {
 	lStructSize       uint32
@@ -76,182 +122,130 @@ type openFileName struct {
 	flagsEx           uint32
 }
 
-const (
-	wsPopup    = 0x80000000
-	wsCaption  = 0x00C00000
-	wsSysMenu  = 0x00080000
-	wsVisible  = 0x10000000
-	wsChild    = 0x40000000
-	wsTabStop  = 0x00010000
-	wsBorder   = 0x00800000
-	wsVScroll  = 0x00200000
-	dsModal    = 0x00000080
-	dsCenter   = 0x00000800
-	dsSetFont  = 0x00000040
-	ssNoPrefix = 0x00000080
-	esAutoH    = 0x00000080
-	bsDefault  = 0x00000001
-	lbsNotify  = 0x00000001
-	lbsNoInt   = 0x00000100
-
-	ofnNoChangeDir   = 0x00000008
-	ofnHideReadOnly  = 0x00000004
-	ofnPathMustExist = 0x00000800
-	ofnFileMustExist = 0x00001000
-	ofnExplorer      = 0x00080000
-
-	mbOK              = 0x00000000
-	mbIconError       = 0x00000010
-	mbIconInformation = 0x00000040
-	mbSetForeground   = 0x00010000
-	mbTopmost         = 0x00040000
-
-	classButton  = 0x0080
-	classEdit    = 0x0081
-	classStatic  = 0x0082
-	classListBox = 0x0083
-
-	idOK     = 1
-	idCancel = 2
-
-	idPromptLabel = 1001
-	idPromptEdit  = 1002
-	idPeerList    = 1003
-
-	wmClose      = 0x0010
-	wmSetText    = 0x000C
-	wmGetText    = 0x000D
-	wmGetTextLen = 0x000E
-	wmCommand    = 0x0111
-	wmInitDialog = 0x0110
-
-	emSetSel    = 0x00B1
-	lbAddString = 0x0180
-	lbSetCurSel = 0x0186
-	lbGetCurSel = 0x0188
-	lbnDblClk   = 2
-)
-
-func init() {
-	if err := procSetProcessDPI.Find(); err == nil {
-		// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == -4.
-		if r, _, _ := procSetProcessDPI.Call(^uintptr(3)); r != 0 {
-			return
-		}
-	}
-	_, _, _ = procSetProcessDPIAware.Call()
+type wndClassExW struct {
+	cbSize        uint32
+	style         uint32
+	lpfnWndProc   uintptr
+	cbClsExtra    int32
+	cbWndExtra    int32
+	hInstance     uintptr
+	hIcon         uintptr
+	hCursor       uintptr
+	hbrBackground uintptr
+	lpszMenuName  *uint16
+	lpszClassName *uint16
+	hIconSm       uintptr
 }
 
-type userObjectFlags struct {
-	inherit  int32
-	reserved int32
-	flags    uint32
+type point struct {
+	x, y int32
 }
 
-const (
-	uoiFlags   = 1
-	wsfVisible = 0x0001
+type msgStruct struct {
+	hwnd    uintptr
+	message uint32
+	wParam  uintptr
+	lParam  uintptr
+	time    uint32
+	pt      point
+}
+
+type winDialogState struct {
+	mode     string // "prompt" or "pick"
+	prompt   string
+	initial  string
+	items    []string
+	outText  string
+	outIndex int
+	accepted bool
+	hEdit    uintptr
+	hList    uintptr
+}
+
+var (
+	uiMu        sync.Mutex
+	activeState *winDialogState
+	regOnce     sync.Once
+	className   *uint16
 )
 
-// Available reports whether an interactive Windows desktop session can show
-// native dialogs.
 func Available() bool {
 	hwnd, _, _ := procGetDesktopWindow.Call()
 	return hwnd != 0
 }
 
-func beginNativeUI() {
-	runtime.LockOSThread()
-
-	icc := initCommonControlsEx{dwSize: uint32(unsafe.Sizeof(initCommonControlsEx{})), dwICC: 0x000040FF}
-	_, _, _ = procInitCommonCtrls.Call(uintptr(unsafe.Pointer(&icc)))
-	runtime.KeepAlive(&icc)
-}
-
-func endNativeUI() {
-	runtime.UnlockOSThread()
-}
-
 func PickFile(title string) (string, error) {
-	beginNativeUI()
-	defer endNativeUI()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 
-	titlePtr, err := syscall.UTF16PtrFromString(title)
-	if err != nil {
-		return "", fmt.Errorf("encode file picker title: %w", err)
-	}
+	titlePtr, _ := syscall.UTF16PtrFromString(title)
 	filter := utf16.Encode([]rune("All files (*.*)\x00*.*\x00\x00"))
-	if len(filter) == 0 {
-		filter = []uint16{0, 0}
-	}
 	fileBuffer := make([]uint16, 32768)
 	hInstance, _, _ := procGetModuleHandleW.Call(0)
 
 	ofn := openFileName{
-		lStructSize:    uint32(unsafe.Sizeof(openFileName{})),
-		hInstance:      hInstance,
-		lpstrFilter:    &filter[0],
-		nFilterIndex:   1,
-		lpstrFile:      &fileBuffer[0],
-		nMaxFile:       uint32(len(fileBuffer)),
-		lpstrTitle:     titlePtr,
-		flags:          ofnExplorer | ofnFileMustExist | ofnPathMustExist | ofnNoChangeDir | ofnHideReadOnly,
-		lpstrDefExt:    nil,
-		lpTemplateName: nil,
+		lStructSize:  uint32(unsafe.Sizeof(openFileName{})),
+		hInstance:    hInstance,
+		lpstrFilter:  &filter[0],
+		nFilterIndex: 1,
+		lpstrFile:    &fileBuffer[0],
+		nMaxFile:     uint32(len(fileBuffer)),
+		lpstrTitle:   titlePtr,
+		flags:        ofnExplorer | ofnFileMustExist | ofnPathMustExist | ofnNoChangeDir | ofnHideReadOnly,
 	}
-	result, _, _ := procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	res, _, _ := procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
 	runtime.KeepAlive(&ofn)
 	runtime.KeepAlive(filter)
 	runtime.KeepAlive(fileBuffer)
 	runtime.KeepAlive(titlePtr)
-	if result == 0 {
-		if code, _, _ := procCommDlgExtError.Call(); code != 0 {
-			return "", fmt.Errorf("file picker failed with common dialog error 0x%x", code)
-		}
+	if res == 0 {
 		return "", nil
 	}
 	return syscall.UTF16ToString(fileBuffer), nil
 }
 
 func PromptText(title, prompt, initial string) (string, bool, error) {
-	beginNativeUI()
-	defer endNativeUI()
-
-	state := &dialogState{
-		kind:   dialogPrompt,
-		title:  title,
-		prompt: prompt,
-		text:   initial,
+	st := &winDialogState{
+		mode:    "prompt",
+		prompt:  prompt,
+		initial: initial,
 	}
-	template := buildPromptTemplate(title)
-	if err := runDialog(template, state); err != nil {
+	if err := runNativeWindow(title, 420, 175, st); err != nil {
 		return "", false, err
 	}
-	return state.text, state.ok, nil
+	return st.outText, st.accepted, nil
 }
 
 func PickPeer(title, prompt string, peers []discovery.Peer) (*discovery.Peer, bool, error) {
 	if len(peers) == 0 {
 		return nil, false, nil
 	}
-	beginNativeUI()
-	defer endNativeUI()
-
-	state := &dialogState{
-		kind:     dialogPickPeer,
-		title:    title,
-		prompt:   prompt,
-		peers:    peers,
-		selected: -1,
-	}
-	template := buildPeerTemplate(title, true)
-	if err := runDialog(template, state); err != nil {
-		return nil, false, err
-	}
-	if !state.ok || state.selected < 0 || state.selected >= len(peers) {
+	if len(peers) == 1 {
+		msg := fmt.Sprintf("%s\n\n%s", prompt, peers[0].DisplayLabel())
+		if askYesNo(title, msg) {
+			selected := peers[0]
+			return &selected, true, nil
+		}
 		return nil, false, nil
 	}
-	selected := peers[state.selected]
+
+	labels := make([]string, len(peers))
+	for i, p := range peers {
+		labels[i] = p.DisplayLabel()
+	}
+	st := &winDialogState{
+		mode:     "pick",
+		prompt:   prompt,
+		items:    labels,
+		outIndex: -1,
+	}
+	if err := runNativeWindow(title, 440, 320, st); err != nil {
+		return nil, false, err
+	}
+	if !st.accepted || st.outIndex < 0 || st.outIndex >= len(peers) {
+		return nil, false, nil
+	}
+	selected := peers[st.outIndex]
 	return &selected, true, nil
 }
 
@@ -259,17 +253,14 @@ func ShowPeers(title string, peers []discovery.Peer) error {
 	if len(peers) == 0 {
 		return ShowInfo(title, "No FlitzDrop devices found on the local network.")
 	}
-	beginNativeUI()
-	defer endNativeUI()
-
-	state := &dialogState{
-		kind:   dialogShowPeers,
-		title:  title,
-		prompt: "Discovered FlitzDrop devices:",
-		peers:  peers,
+	var text string
+	for i, p := range peers {
+		if i > 0 {
+			text += "\n"
+		}
+		text += "• " + p.DisplayLabel()
 	}
-	template := buildPeerTemplate(title, false)
-	return runDialog(template, state)
+	return ShowInfo(title, "Discovered FlitzDrop devices:\n\n"+text)
 }
 
 func ShowInfo(title, message string) error {
@@ -280,337 +271,194 @@ func ShowError(title, message string) error {
 	return showMessageBox(title, message, mbOK|mbIconError)
 }
 
-func showMessageBox(title, message string, flags uint32) error {
-	beginNativeUI()
-	defer endNativeUI()
-
-	titlePtr, err := syscall.UTF16PtrFromString(title)
-	if err != nil {
-		return err
-	}
-	messagePtr, err := syscall.UTF16PtrFromString(message)
-	if err != nil {
-		return err
-	}
-	result, _, callErr := procMessageBoxW.Call(
+func askYesNo(title, message string) bool {
+	titlePtr, _ := syscall.UTF16PtrFromString(title)
+	msgPtr, _ := syscall.UTF16PtrFromString(message)
+	res, _, _ := procMessageBoxW.Call(
 		0,
-		uintptr(unsafe.Pointer(messagePtr)),
+		uintptr(unsafe.Pointer(msgPtr)),
+		uintptr(unsafe.Pointer(titlePtr)),
+		uintptr(mbYesNo|mbIconQuestion|mbTopmost|mbSetForeground),
+	)
+	runtime.KeepAlive(titlePtr)
+	runtime.KeepAlive(msgPtr)
+	return res == idYes
+}
+
+func showMessageBox(title, message string, flags uint32) error {
+	titlePtr, _ := syscall.UTF16PtrFromString(title)
+	msgPtr, _ := syscall.UTF16PtrFromString(message)
+	_, _, _ = procMessageBoxW.Call(
+		0,
+		uintptr(unsafe.Pointer(msgPtr)),
 		uintptr(unsafe.Pointer(titlePtr)),
 		uintptr(flags|mbTopmost|mbSetForeground),
 	)
 	runtime.KeepAlive(titlePtr)
-	runtime.KeepAlive(messagePtr)
-	if result == 0 {
-		return fmt.Errorf("message box failed: %v", callErr)
-	}
+	runtime.KeepAlive(msgPtr)
 	return nil
 }
 
-type dialogKind int
+func runNativeWindow(title string, width, height int32, st *winDialogState) error {
+	uiMu.Lock()
+	defer uiMu.Unlock()
 
-const (
-	dialogPrompt dialogKind = iota
-	dialogPickPeer
-	dialogShowPeers
-)
-
-type dialogState struct {
-	kind     dialogKind
-	title    string
-	prompt   string
-	text     string
-	peers    []discovery.Peer
-	selected int
-	ok       bool
-}
-
-func runDialog(template []uint32, state *dialogState) error {
-	if len(template) == 0 {
-		return errors.New("empty dialog template")
-	}
-
-	// Serialize modal dialogs. The OS thread is already locked by the caller,
-	// so the modal message loop stays on one thread for the whole dialog.
-	dialogRunMu.Lock()
-	defer dialogRunMu.Unlock()
-
-	dialogMu.Lock()
-	nextDialogID++
-	id := nextDialogID
-	dialogInitStates[id] = state
-	dialogMu.Unlock()
-	defer func() {
-		dialogMu.Lock()
-		delete(dialogInitStates, id)
-		dialogMu.Unlock()
-	}()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 
 	hInstance, _, _ := procGetModuleHandleW.Call(0)
-	result, _, callErr := procDialogBoxIndirectParam.Call(
-		hInstance,
-		uintptr(unsafe.Pointer(&template[0])),
-		0,
-		dialogProc,
-		id,
-	)
-	runtime.KeepAlive(template)
-	runtime.KeepAlive(state)
-	if result == ^uintptr(0) {
-		if errno, ok := callErr.(syscall.Errno); ok && errno != 0 {
-			return fmt.Errorf("dialog failed: %w", errno)
+	regOnce.Do(func() {
+		className, _ = syscall.UTF16PtrFromString("FlitzDropNativeDialogClass")
+		wc := wndClassExW{
+			cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+			lpfnWndProc:   syscall.NewCallback(nativeWndProc),
+			hInstance:     hInstance,
+			hbrBackground: 6,
+			lpszClassName: className,
 		}
-		return errors.New("dialog failed")
+		_, _, _ = procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+	})
+
+	activeState = st
+	defer func() { activeState = nil }()
+
+	scrW, _, _ := procGetSystemMetrics.Call(smCXScreen)
+	scrH, _, _ := procGetSystemMetrics.Call(smCYScreen)
+	x := (int32(scrW) - width) / 2
+	y := (int32(scrH) - height) / 2
+	if x < 0 {
+		x = 100
+	}
+	if y < 0 {
+		y = 100
+	}
+
+	titlePtr, _ := syscall.UTF16PtrFromString(title)
+	hwnd, _, err := procCreateWindowExW.Call(
+		wsExTopmost,
+		uintptr(unsafe.Pointer(className)),
+		uintptr(unsafe.Pointer(titlePtr)),
+		wsOverlapped|wsCaption|wsSysMenu|wsVisible,
+		uintptr(x), uintptr(y), uintptr(width), uintptr(height),
+		0, 0, hInstance, 0,
+	)
+	runtime.KeepAlive(titlePtr)
+	if hwnd == 0 {
+		return fmt.Errorf("create window failed: %v", err)
+	}
+
+	_, _, _ = procShowWindow.Call(hwnd, swShow)
+	_, _, _ = procUpdateWindow.Call(hwnd)
+
+	var m msgStruct
+	for {
+		ret, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+		if int32(ret) <= 0 {
+			break
+		}
+		_, _, _ = procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		_, _, _ = procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
 	return nil
 }
 
-func handleDialogMessage(hwnd, msg, wParam, lParam uintptr) uintptr {
+func createChild(classNameStr, text string, style uint32, x, y, w, h int32, id uintptr, parent, hInstance, hFont uintptr) uintptr {
+	clsPtr, _ := syscall.UTF16PtrFromString(classNameStr)
+	txtPtr, _ := syscall.UTF16PtrFromString(text)
+	exStyle := uintptr(0)
+	if classNameStr == "EDIT" || classNameStr == "LISTBOX" {
+		exStyle = wsExClientEdg
+	}
+	hwnd, _, _ := procCreateWindowExW.Call(
+		exStyle,
+		uintptr(unsafe.Pointer(clsPtr)),
+		uintptr(unsafe.Pointer(txtPtr)),
+		uintptr(style),
+		uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+		parent, id, hInstance, 0,
+	)
+	runtime.KeepAlive(clsPtr)
+	runtime.KeepAlive(txtPtr)
+	if hwnd != 0 && hFont != 0 {
+		_, _, _ = procSendMessageW.Call(hwnd, wmSetFont, hFont, 1)
+	}
+	return hwnd
+}
+
+func nativeWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
+	st := activeState
 	switch msg {
-	case wmInitDialog:
-		dialogMu.Lock()
-		state := dialogInitStates[lParam]
-		delete(dialogInitStates, lParam)
-		if state != nil {
-			dialogStates[hwnd] = state
-		}
-		dialogMu.Unlock()
-		if state == nil {
+	case wmCreate:
+		if st == nil {
 			return 0
 		}
-		initializeDialog(hwnd, state)
-		return 1
+		hInstance, _, _ := procGetModuleHandleW.Call(0)
+		hFont, _, _ := procGetStockObject.Call(defaultGUIFont)
+
+		createChild("STATIC", st.prompt, wsChild|wsVisible, 16, 14, 390, 24, 0, hwnd, hInstance, hFont)
+		if st.mode == "prompt" {
+			st.hEdit = createChild("EDIT", st.initial, wsChild|wsVisible|wsTabStop|wsBorder|esAutoH, 16, 44, 390, 28, idEdit, hwnd, hInstance, hFont)
+			createChild("BUTTON", "OK", wsChild|wsVisible|wsTabStop|bsDefPushBtn, 236, 92, 80, 30, idOK, hwnd, hInstance, hFont)
+			createChild("BUTTON", "Cancel", wsChild|wsVisible|wsTabStop|bsPushBtn, 326, 92, 80, 30, idCancel, hwnd, hInstance, hFont)
+			if st.hEdit != 0 {
+				_, _, _ = procSendMessageW.Call(st.hEdit, emSetSel, 0, ^uintptr(0))
+				_, _, _ = procSetFocus.Call(st.hEdit)
+			}
+		} else {
+			st.hList = createChild("LISTBOX", "", wsChild|wsVisible|wsTabStop|wsBorder|wsVScroll|lbsNotify|lbsNoInt, 16, 44, 390, 175, idList, hwnd, hInstance, hFont)
+			for _, item := range st.items {
+				ptr, _ := syscall.UTF16PtrFromString(item)
+				_, _, _ = procSendMessageW.Call(st.hList, lbAddString, 0, uintptr(unsafe.Pointer(ptr)))
+				runtime.KeepAlive(ptr)
+			}
+			if len(st.items) > 0 {
+				_, _, _ = procSendMessageW.Call(st.hList, lbSetCurSel, 0, 0)
+			}
+			createChild("BUTTON", "Send", wsChild|wsVisible|wsTabStop|bsDefPushBtn, 236, 234, 80, 30, idOK, hwnd, hInstance, hFont)
+			createChild("BUTTON", "Cancel", wsChild|wsVisible|wsTabStop|bsPushBtn, 326, 234, 80, 30, idCancel, hwnd, hInstance, hFont)
+			if st.hList != 0 {
+				_, _, _ = procSetFocus.Call(st.hList)
+			}
+		}
+		return 0
 
 	case wmCommand:
-		state := lookupDialogState(hwnd)
-		if state == nil {
+		if st == nil {
 			return 0
 		}
-		controlID := uint16(wParam & 0xFFFF)
-		notification := uint16(wParam >> 16)
-		if controlID == idOK || (controlID == idPeerList && notification == lbnDblClk) {
-			// Read the list box selection and other control values while the
-			// dialog (and its child controls) still exist, BEFORE EndDialog
-			// destroys the window. Reading LB_GETCURSEL after EndDialog would
-			// return LB_ERR (-1) and lose the chosen peer.
-			if !captureDialogValues(hwnd, state) {
-				return 1
+		ctrlID := uint16(wParam & 0xFFFF)
+		notif := uint16(wParam >> 16)
+		if ctrlID == idOK || (ctrlID == idList && notif == lbnDblClk) {
+			if st.mode == "prompt" && st.hEdit != 0 {
+				n, _, _ := procGetWindowTextLengthW.Call(st.hEdit)
+				buf := make([]uint16, int(n)+1)
+				_, _, _ = procGetWindowTextW.Call(st.hEdit, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+				st.outText = syscall.UTF16ToString(buf)
+			} else if st.mode == "pick" && st.hList != 0 {
+				sel, _, _ := procSendMessageW.Call(st.hList, lbGetCurSel, 0, 0)
+				st.outIndex = int(int32(uint32(sel)))
 			}
-			state.ok = true
-			finishDialog(hwnd, state, true)
-			return 1
+			st.accepted = true
+			_, _, _ = procDestroyWindow.Call(hwnd)
+			return 0
 		}
-		if controlID == idCancel {
-			finishDialog(hwnd, state, false)
-			return 1
+		if ctrlID == idCancel {
+			st.accepted = false
+			_, _, _ = procDestroyWindow.Call(hwnd)
+			return 0
 		}
 
 	case wmClose:
-		if state := lookupDialogState(hwnd); state != nil {
-			finishDialog(hwnd, state, false)
-			return 1
+		if st != nil {
+			st.accepted = false
 		}
+		_, _, _ = procDestroyWindow.Call(hwnd)
+		return 0
+
+	case wmDestroy:
+		_, _, _ = procPostQuitMessage.Call(0)
+		return 0
 	}
-	return 0
-}
-
-func initializeDialog(hwnd uintptr, state *dialogState) {
-	setDialogText(hwnd, idPromptLabel, state.prompt)
-	switch state.kind {
-	case dialogPrompt:
-		setDialogText(hwnd, idPromptEdit, state.text)
-		edit, _, _ := procGetDlgItem.Call(hwnd, idPromptEdit)
-		if edit != 0 {
-			_, _, _ = procSendMessageW.Call(edit, emSetSel, 0, ^uintptr(0))
-			_, _, _ = procSetFocus.Call(edit)
-		}
-	case dialogPickPeer, dialogShowPeers:
-		list, _, _ := procGetDlgItem.Call(hwnd, idPeerList)
-		if list == 0 {
-			return
-		}
-		for _, peer := range state.peers {
-			label := peer.DisplayLabel()
-			ptr, err := syscall.UTF16PtrFromString(label)
-			if err != nil {
-				continue
-			}
-			_, _, _ = procSendMessageW.Call(list, lbAddString, 0, uintptr(unsafe.Pointer(ptr)))
-			runtime.KeepAlive(ptr)
-		}
-		if len(state.peers) > 0 {
-			_, _, _ = procSendMessageW.Call(list, lbSetCurSel, 0, 0)
-		}
-		_, _, _ = procSetFocus.Call(list)
-	}
-}
-
-// captureDialogValues reads the current control values out of the live dialog
-// window. It returns false when a required selection is missing so the dialog
-// can stay open instead of accepting an empty value.
-func captureDialogValues(hwnd uintptr, state *dialogState) bool {
-	switch state.kind {
-	case dialogPrompt:
-		if edit, _, _ := procGetDlgItem.Call(hwnd, idPromptEdit); edit != 0 {
-			length, _, _ := procSendMessageW.Call(edit, wmGetTextLen, 0, 0)
-			buffer := make([]uint16, int(length)+1)
-			if len(buffer) > 0 {
-				_, _, _ = procSendMessageW.Call(edit, wmGetText, uintptr(len(buffer)), uintptr(unsafe.Pointer(&buffer[0])))
-				runtime.KeepAlive(buffer)
-			}
-			state.text = syscall.UTF16ToString(buffer)
-		}
-	case dialogPickPeer:
-		state.selected = -1
-		if list, _, _ := procGetDlgItem.Call(hwnd, idPeerList); list != 0 {
-			result, _, _ := procSendMessageW.Call(list, lbGetCurSel, 0, 0)
-			state.selected = int(int32(uint32(result)))
-		}
-		if state.selected < 0 || state.selected >= len(state.peers) {
-			return false
-		}
-	case dialogShowPeers:
-	}
-	return true
-}
-
-func finishDialog(hwnd uintptr, state *dialogState, accepted bool) {
-	dialogMu.Lock()
-	delete(dialogStates, hwnd)
-	dialogMu.Unlock()
-	result := uintptr(0)
-	if accepted {
-		result = 1
-	}
-	_, _, _ = procEndDialog.Call(hwnd, result)
-}
-
-func lookupDialogState(hwnd uintptr) *dialogState {
-	dialogMu.Lock()
-	defer dialogMu.Unlock()
-	return dialogStates[hwnd]
-}
-
-func setDialogText(hwnd uintptr, id uint16, text string) {
-	ptr, err := syscall.UTF16PtrFromString(text)
-	if err != nil {
-		return
-	}
-	_, _, _ = procSetDlgItemTextW.Call(hwnd, uintptr(id), uintptr(unsafe.Pointer(ptr)))
-	runtime.KeepAlive(ptr)
-}
-
-type dialogItem struct {
-	style  uint32
-	x, y   int16
-	cx, cy int16
-	id     uint16
-	class  uint16
-	text   string
-}
-
-func buildPromptTemplate(title string) []uint32 {
-	items := []dialogItem{
-		{style: wsChild | wsVisible | ssNoPrefix, x: 10, y: 10, cx: 300, cy: 18, id: idPromptLabel, class: classStatic},
-		{style: wsChild | wsVisible | wsTabStop | wsBorder | esAutoH, x: 10, y: 32, cx: 300, cy: 14, id: idPromptEdit, class: classEdit},
-		{style: wsChild | wsVisible | wsTabStop | bsDefault, x: 220, y: 64, cx: 42, cy: 16, id: idOK, class: classButton, text: "OK"},
-		{style: wsChild | wsVisible | wsTabStop, x: 268, y: 64, cx: 42, cy: 16, id: idCancel, class: classButton, text: "Cancel"},
-	}
-	return buildDialogTemplate(title, 320, 92, items)
-}
-
-func buildPeerTemplate(title string, pick bool) []uint32 {
-	okLabel := "Close"
-	okX := int16(308)
-	items := []dialogItem{
-		{style: wsChild | wsVisible | ssNoPrefix, x: 10, y: 10, cx: 340, cy: 18, id: idPromptLabel, class: classStatic},
-		{style: wsChild | wsVisible | wsTabStop | wsBorder | wsVScroll | lbsNotify | lbsNoInt, x: 10, y: 34, cx: 340, cy: 176, id: idPeerList, class: classListBox},
-		{style: wsChild | wsVisible | wsTabStop | bsDefault, x: okX, y: 224, cx: 42, cy: 16, id: idOK, class: classButton, text: okLabel},
-		{style: wsChild | wsVisible | wsTabStop, x: 308, y: 224, cx: 42, cy: 16, id: idCancel, class: classButton, text: "Cancel"},
-	}
-	if pick {
-		okLabel = "Send"
-		items[2].text = okLabel
-		items[2].x = 260
-		items[2].style = wsChild | wsVisible | wsTabStop | bsDefault
-	} else {
-		// ShowPeers has a single Close button.
-		items[2].x = 308
-		items = items[:3]
-	}
-	return buildDialogTemplate(title, 360, 252, items)
-}
-
-type dialogTemplateBuilder struct {
-	data []byte
-}
-
-func (b *dialogTemplateBuilder) u16(v uint16) {
-	b.data = append(b.data, byte(v), byte(v>>8))
-}
-
-func (b *dialogTemplateBuilder) i16(v int16) {
-	b.u16(uint16(v))
-}
-
-func (b *dialogTemplateBuilder) u32(v uint32) {
-	b.data = append(b.data, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
-}
-
-func (b *dialogTemplateBuilder) str(s string) {
-	b.align2()
-	for _, unit := range utf16.Encode([]rune(s)) {
-		b.u16(unit)
-	}
-	b.u16(0)
-}
-
-func (b *dialogTemplateBuilder) align2() {
-	for len(b.data)%2 != 0 {
-		b.data = append(b.data, 0)
-	}
-}
-
-func (b *dialogTemplateBuilder) align4() {
-	for len(b.data)%4 != 0 {
-		b.data = append(b.data, 0)
-	}
-}
-
-func buildDialogTemplate(title string, width, height int16, items []dialogItem) []uint32 {
-	builder := &dialogTemplateBuilder{}
-	builder.u32(wsPopup | wsCaption | wsSysMenu | wsVisible | dsModal | dsCenter | dsSetFont)
-	builder.u32(0)
-	builder.u16(uint16(len(items)))
-	builder.i16(0)
-	builder.i16(0)
-	builder.i16(width)
-	builder.i16(height)
-	builder.u16(0) // no menu
-	builder.u16(0) // default dialog class
-	builder.str(title)
-	// DS_SETFONT: 9-point Segoe UI for clean native dialog typography.
-	builder.u16(9)
-	builder.str("Segoe UI")
-
-	for _, item := range items {
-		builder.align4()
-		builder.u32(item.style)
-		builder.u32(0)
-		builder.i16(item.x)
-		builder.i16(item.y)
-		builder.i16(item.cx)
-		builder.i16(item.cy)
-		builder.u16(item.id)
-		builder.u16(0xFFFF)
-		builder.u16(item.class)
-		builder.str(item.text)
-		builder.u16(0) // no creation data
-	}
-	builder.align4()
-
-	words := make([]uint32, (len(builder.data)+3)/4)
-	for index, value := range builder.data {
-		words[index/4] |= uint32(value) << (8 * uint(index%4))
-	}
-	return words
+	ret, _, _ := procDefWindowProcW.Call(hwnd, msg, wParam, lParam)
+	return ret
 }

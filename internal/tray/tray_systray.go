@@ -51,11 +51,22 @@ func Run(ctx context.Context, icon []byte, out io.Writer) error {
 	fmt.Fprintf(out, "FlitzDrop started as %q on HTTP port %d.\n", cfg.Nickname, instance.Port())
 	fmt.Fprintf(out, "Receiving files in: %s\n", instance.DownloadsDir())
 
-	// Run one background discovery pass after the daemon starts listening so
-	// peers that were already running populate their Wi-Fi ARP caches for this
-	// machine immediately, without polling loops or manual scans.
+	// Keep Wi-Fi ARP caches warm using pure-TCP discovery every 5 seconds (zero UDP)
+	// so peers always see each other regardless of startup order.
+	bgCtx, bgCancel := context.WithCancel(ctx)
+	defer bgCancel()
 	go func() {
-		_, _ = discovery.DiscoverPeers(6 * time.Second)
+		_, _ = discovery.DiscoverPeers(4 * time.Second)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return
+			case <-ticker.C:
+				_, _ = discovery.DiscoverPeers(4 * time.Second)
+			}
+		}
 	}()
 
 	var shutdownOnce sync.Once
