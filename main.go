@@ -26,6 +26,9 @@ func main() {
 		os.Exit(0)
 	}
 
+	if len(os.Args) == 1 {
+		detachWindowsConsole()
+	}
 	cmd.SetAppIcon(appIcon)
 	if err := cmd.Execute(); err != nil {
 		cmd.ReportError(err)

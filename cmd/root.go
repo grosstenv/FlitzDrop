@@ -22,6 +22,10 @@ func SetAppIcon(icon []byte) {
 }
 
 // NewRootCmd builds the root FlitzDrop command and its subcommands.
+func init() {
+	cobra.MousetrapHelpText = ""
+}
+
 func NewRootCmd() *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:           "flitzdrop",

@@ -77,8 +77,8 @@ jobs:
           GOARCH: amd64
         run: |
           mkdir -p dist
-          go run github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0 -64 -icon=app.ico -o resource_windows_amd64.syso versioninfo.json
-          go build -ldflags="-H=windowsgui" -o dist/flitzdrop-windows-amd64.exe .
+          windres flitzdrop_win.rc -O coff -o resource_windows_amd64.syso
+          go build -o dist/flitzdrop-windows-amd64.exe .
           Remove-Item -Force -ErrorAction SilentlyContinue resource_windows_amd64.syso
 
       - name: Upload Windows artifact
