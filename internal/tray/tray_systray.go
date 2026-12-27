@@ -4,13 +4,16 @@ package tray
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"fyne.io/systray"
 
@@ -29,13 +32,31 @@ func Run(ctx context.Context, icon []byte, out io.Writer) error {
 		out = io.Discard
 	}
 
+	if flitzDropAlreadyRunning() {
+		fmt.Fprintln(out, "FlitzDrop is already running in the system tray.")
+		_ = ui.ShowInfo("FlitzDrop", "FlitzDrop is already running in the system tray.")
+		return nil
+	}
+
 	cfg, instance, err := startDaemon()
 	if err != nil {
+		if flitzDropAlreadyRunning() {
+			fmt.Fprintln(out, "FlitzDrop is already running in the system tray.")
+			_ = ui.ShowInfo("FlitzDrop", "FlitzDrop is already running in the system tray.")
+			return nil
+		}
 		return err
 	}
 
 	fmt.Fprintf(out, "FlitzDrop started as %q on HTTP port %d.\n", cfg.Nickname, instance.Port())
 	fmt.Fprintf(out, "Receiving files in: %s\n", instance.DownloadsDir())
+
+	// Run one background discovery pass after the daemon starts listening so
+	// peers that were already running populate their Wi-Fi ARP caches for this
+	// machine immediately, without polling loops or manual scans.
+	go func() {
+		_, _ = discovery.DiscoverPeers(6 * time.Second)
+	}()
 
 	var shutdownOnce sync.Once
 	shutdown := func() {
@@ -69,6 +90,33 @@ func Run(ctx context.Context, icon []byte, out io.Writer) error {
 	stop()
 	shutdown()
 	return nil
+}
+
+// flitzDropAlreadyRunning reports whether another FlitzDrop instance is
+// already serving the standard discovery port on this machine.
+func flitzDropAlreadyRunning() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d%s", discovery.DefaultPort, discovery.InfoPath)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+
+	var info discovery.Info
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&info); err != nil {
+		return false
+	}
+	return strings.TrimSpace(info.Nickname) != ""
 }
 
 func setupTray(cfg *config.Config, instance *daemon.Daemon, icon []byte, out io.Writer) {

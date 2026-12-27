@@ -5,8 +5,6 @@ package ui
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"syscall"
@@ -36,28 +34,9 @@ var (
 	procCommDlgExtError        = comdlg32.NewProc("CommDlgExtendedError")
 	procInitCommonCtrls        = comctl32.NewProc("InitCommonControlsEx")
 	procGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
-	procCreateActCtxW          = kernel32.NewProc("CreateActCtxW")
-	procActivateActCtx         = kernel32.NewProc("ActivateActCtx")
-	procDeactivateActCtx       = kernel32.NewProc("DeactivateActCtx")
-	procReleaseActCtx          = kernel32.NewProc("ReleaseActCtx")
-)
-
-const (
-	commonControlsManifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <dependency>
-    <dependentAssembly>
-      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />
-    </dependentAssembly>
-  </dependency>
-</assembly>
-`
 )
 
 var (
-	actCtxOnce   sync.Once
-	actCtxHandle uintptr
-
 	dialogMu         sync.Mutex
 	dialogRunMu      sync.Mutex
 	dialogStates     = make(map[uintptr]*dialogState)
@@ -65,18 +44,6 @@ var (
 	nextDialogID     uintptr
 	dialogProc       = syscall.NewCallback(handleDialogMessage)
 )
-
-type actCtxW struct {
-	cbSize                 uint32
-	dwFlags                uint32
-	lpSource               *uint16
-	wProcessorArchitecture uint16
-	wLangId                uint16
-	lpAssemblyDirectory    *uint16
-	lpResourceName         *uint16
-	lpApplicationName      *uint16
-	hModule                uintptr
-}
 
 type initCommonControlsEx struct {
 	dwSize uint32
@@ -193,58 +160,21 @@ func Available() bool {
 	return hwnd != 0
 }
 
-func beginNativeUI() (uintptr, bool) {
+func beginNativeUI() {
 	runtime.LockOSThread()
 
-	handle := commonControlsActivationContext()
-	if handle == 0 {
-		return 0, false
-	}
-	var cookie uintptr
-	ok, _, _ := procActivateActCtx.Call(handle, uintptr(unsafe.Pointer(&cookie)))
-	if ok == 0 {
-		return 0, false
-	}
 	icc := initCommonControlsEx{dwSize: uint32(unsafe.Sizeof(initCommonControlsEx{})), dwICC: 0x000040FF}
 	_, _, _ = procInitCommonCtrls.Call(uintptr(unsafe.Pointer(&icc)))
 	runtime.KeepAlive(&icc)
-	return cookie, true
 }
 
-func endNativeUI(cookie uintptr, active bool) {
-	if active {
-		_, _, _ = procDeactivateActCtx.Call(0, cookie)
-	}
+func endNativeUI() {
 	runtime.UnlockOSThread()
 }
 
-func commonControlsActivationContext() uintptr {
-	actCtxOnce.Do(func() {
-		manifestPath := filepath.Join(os.TempDir(), "flitzdrop-common-controls-v6.manifest")
-		if err := os.WriteFile(manifestPath, []byte(commonControlsManifest), 0o644); err != nil {
-			return
-		}
-		source, err := syscall.UTF16PtrFromString(manifestPath)
-		if err != nil {
-			return
-		}
-		ctx := actCtxW{
-			cbSize:   uint32(unsafe.Sizeof(actCtxW{})),
-			lpSource: source,
-		}
-		handle, _, _ := procCreateActCtxW.Call(uintptr(unsafe.Pointer(&ctx)))
-		runtime.KeepAlive(&ctx)
-		runtime.KeepAlive(source)
-		if handle != 0 && handle != ^uintptr(0) {
-			actCtxHandle = handle
-		}
-	})
-	return actCtxHandle
-}
-
 func PickFile(title string) (string, error) {
-	cookie, active := beginNativeUI()
-	defer endNativeUI(cookie, active)
+	beginNativeUI()
+	defer endNativeUI()
 
 	titlePtr, err := syscall.UTF16PtrFromString(title)
 	if err != nil {
@@ -284,8 +214,8 @@ func PickFile(title string) (string, error) {
 }
 
 func PromptText(title, prompt, initial string) (string, bool, error) {
-	cookie, active := beginNativeUI()
-	defer endNativeUI(cookie, active)
+	beginNativeUI()
+	defer endNativeUI()
 
 	state := &dialogState{
 		kind:   dialogPrompt,
@@ -304,8 +234,8 @@ func PickPeer(title, prompt string, peers []discovery.Peer) (*discovery.Peer, bo
 	if len(peers) == 0 {
 		return nil, false, nil
 	}
-	cookie, active := beginNativeUI()
-	defer endNativeUI(cookie, active)
+	beginNativeUI()
+	defer endNativeUI()
 
 	state := &dialogState{
 		kind:     dialogPickPeer,
@@ -329,8 +259,8 @@ func ShowPeers(title string, peers []discovery.Peer) error {
 	if len(peers) == 0 {
 		return ShowInfo(title, "No FlitzDrop devices found on the local network.")
 	}
-	cookie, active := beginNativeUI()
-	defer endNativeUI(cookie, active)
+	beginNativeUI()
+	defer endNativeUI()
 
 	state := &dialogState{
 		kind:   dialogShowPeers,
@@ -351,8 +281,8 @@ func ShowError(title, message string) error {
 }
 
 func showMessageBox(title, message string, flags uint32) error {
-	cookie, active := beginNativeUI()
-	defer endNativeUI(cookie, active)
+	beginNativeUI()
+	defer endNativeUI()
 
 	titlePtr, err := syscall.UTF16PtrFromString(title)
 	if err != nil {

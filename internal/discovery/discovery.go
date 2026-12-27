@@ -25,12 +25,12 @@ const (
 	InfoPath = "/info"
 	// DialTimeout is the TCP connect timeout used for each address during the
 	// parallel HTTP /info scan.
-	DialTimeout = 600 * time.Millisecond
+	DialTimeout = 1000 * time.Millisecond
 )
 
 const (
-	defaultDiscoveryTimeout = 6 * time.Second
-	responseTimeout         = 600 * time.Millisecond
+	defaultDiscoveryTimeout = 7 * time.Second
+	responseTimeout         = 800 * time.Millisecond
 	maxConcurrentScans      = 64
 	maxInfoBody             = 64 << 10
 )
