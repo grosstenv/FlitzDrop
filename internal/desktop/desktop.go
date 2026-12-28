@@ -23,6 +23,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	fynedesktop "fyne.io/fyne/v2/driver/desktop"
@@ -33,8 +34,11 @@ import (
 	"flitzdrop/internal/daemon"
 	"flitzdrop/internal/discovery"
 	"flitzdrop/internal/install"
+	"flitzdrop/internal/mobile"
+	"flitzdrop/internal/security"
 	"flitzdrop/internal/transfer"
 	"flitzdrop/internal/ui"
+	"flitzdrop/internal/update"
 )
 
 const (
@@ -61,13 +65,14 @@ func Run(ctx context.Context, icon []byte, out io.Writer) error {
 	if !hasDisplay() {
 		return errors.New("FlitzDrop requires a graphical desktop session")
 	}
+	installPINPrompt()
 
 	cfg, err := config.LoadOrCreateDefault()
 	if err != nil {
 		return err
 	}
 
-	instance, err := daemon.Start(cfg.Nickname)
+	instance, err := daemon.StartWithConfig(cfg)
 	if err != nil {
 		if flitzDropAlreadyRunning() {
 			fmt.Fprintln(out, alreadyRunningMessage)
@@ -89,6 +94,11 @@ func Run(ctx context.Context, icon []byte, out io.Writer) error {
 
 	uiState := newAppUI(fyneApp, window, cfg, instance, resource, out)
 	uiState.build()
+	instance.SetProgressHandler(func(progress transfer.Progress) {
+		fyne.Do(func() {
+			uiState.handleIncomingProgress(progress)
+		})
+	})
 
 	window.SetCloseIntercept(func() {
 		window.Hide()
@@ -114,7 +124,7 @@ func Run(ctx context.Context, icon []byte, out io.Writer) error {
 		fyne.Do(uiState.quit)
 	}()
 
-	fmt.Fprintf(out, "FlitzDrop started as %q on HTTP port %d.\n", cfg.Nickname, instance.Port())
+	fmt.Fprintf(out, "FlitzDrop started as %q on HTTPS port %d.\n", cfg.Nickname, instance.Port())
 	fmt.Fprintf(out, "Receiving files in: %s\n", instance.DownloadsDir())
 
 	window.Show()
@@ -140,13 +150,16 @@ type appUI struct {
 	scanning     bool
 	list         *widget.List
 
-	scanLabel     *widget.Label
-	refreshButton *widget.Button
-	nicknameLabel *widget.Label
-	nicknameEntry *widget.Entry
-	statusBanner  *fyne.Container
-	statusLabel   *widget.Label
-	progress      *widget.ProgressBarInfinite
+	scanLabel      *widget.Label
+	refreshButton  *widget.Button
+	nicknameLabel  *widget.Label
+	nicknameEntry  *widget.Entry
+	textEntry      *widget.Entry
+	statusBanner   *fyne.Container
+	statusLabel    *widget.Label
+	progress       *widget.ProgressBarInfinite
+	transferBar    *widget.ProgressBar
+	transferDetail *widget.Label
 
 	sendMu sync.Mutex
 }
@@ -165,6 +178,10 @@ func newAppUI(fyneApp fyne.App, window fyne.Window, cfg *config.Config, instance
 
 func (d *appUI) build() {
 	title := widget.NewLabelWithStyle("FlitzDrop", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	updateButton := widget.NewButton("Check for Updates", func() {
+		d.checkForUpdates()
+	})
+	titleRow := container.NewBorder(nil, nil, title, updateButton)
 
 	d.nicknameLabel = widget.NewLabelWithStyle("Device: "+d.cfg.Nickname, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	d.nicknameEntry = widget.NewEntry()
@@ -187,18 +204,32 @@ func (d *appUI) build() {
 	openDownloadsButton := widget.NewButton("Open Downloads", func() {
 		d.openDownloads()
 	})
+	mobileButton := widget.NewButton("Mobile Transfer (QR)", func() {
+		d.showMobileTransferQR()
+	})
 	startupCheck := widget.NewCheck("Start at Login", nil)
 	startupCheck.SetChecked(install.IsAutostartEnabled())
 	startupCheck.OnChanged = func(checked bool) {
 		d.setAutostart(startupCheck, checked)
 	}
-	actions := container.NewHBox(d.refreshButton, openDownloadsButton, layout.NewSpacer(), startupCheck)
+	actions := container.NewHBox(d.refreshButton, openDownloadsButton, mobileButton, layout.NewSpacer(), startupCheck)
+
+	d.textEntry = widget.NewEntry()
+	d.textEntry.SetPlaceHolder("Type or paste a message or link for the selected device...")
+	sendTextButton := widget.NewButton("Send Text", func() {
+		d.sendTextToSelected(d.textEntry.Text)
+	})
+	sendClipboardButton := widget.NewButton("Send Clipboard", func() {
+		d.sendClipboardToSelected()
+	})
+	textRow := container.NewBorder(nil, nil, nil, container.NewHBox(sendTextButton, sendClipboardButton), d.textEntry)
 
 	header := container.NewVBox(
-		title,
+		titleRow,
 		nicknameRow,
 		listeningLabel,
 		actions,
+		textRow,
 		widget.NewSeparator(),
 	)
 
@@ -258,7 +289,11 @@ func (d *appUI) build() {
 	d.statusLabel.Wrapping = fyne.TextWrapWord
 	d.progress = widget.NewProgressBarInfinite()
 	d.progress.Hide()
-	d.statusBanner = container.NewVBox(widget.NewSeparator(), d.statusLabel, d.progress)
+	d.transferBar = widget.NewProgressBar()
+	d.transferBar.Hide()
+	d.transferDetail = widget.NewLabel("")
+	d.transferDetail.Hide()
+	d.statusBanner = container.NewVBox(widget.NewSeparator(), d.statusLabel, d.progress, d.transferBar, d.transferDetail)
 	d.setBanner("Ready. Right-click a nearby device to send a file or folder, or drag and drop onto this window.", false, false)
 
 	d.window.SetContent(container.NewBorder(header, d.statusBanner, nil, nil, d.list))
@@ -275,6 +310,9 @@ func (d *appUI) trayMenu() *fyne.Menu {
 		}),
 		fyne.NewMenuItem("Open Downloads Folder", func() {
 			d.openDownloads()
+		}),
+		fyne.NewMenuItem("Check for Updates", func() {
+			d.checkForUpdates()
 		}),
 		fyne.NewMenuItemSeparator(),
 		fyne.NewMenuItem("Quit", func() {
@@ -472,6 +510,187 @@ func (d *appUI) handleDropped(uris []fyne.URI) {
 	d.startSend(target, paths)
 }
 
+func (d *appUI) showMobileTransferQR() {
+	addresses := localIPv4Addresses()
+	if len(addresses) == 0 {
+		d.setBanner("No local network IPv4 address was found for mobile transfers.", false, true)
+		return
+	}
+	token, err := d.daemon.CreateMobileDropSession(transfer.DefaultDropTokenTTL)
+	if err != nil {
+		d.setBanner("Could not start a mobile transfer session: "+err.Error(), false, true)
+		return
+	}
+	dropURL := mobile.DropURL(addresses[0], d.daemon.Port(), token)
+	qrPNG, err := mobile.QRCodePNG(dropURL, 300)
+	if err != nil {
+		d.setBanner("Could not generate QR code: "+err.Error(), false, true)
+		return
+	}
+
+	qrImage := canvas.NewImageFromResource(fyne.NewStaticResource("flitzdrop-mobile-qr.png", qrPNG))
+	qrImage.FillMode = canvas.ImageFillContain
+	qrImage.SetMinSize(fyne.NewSize(300, 300))
+	linkEntry := widget.NewEntry()
+	linkEntry.SetText(dropURL)
+	note := widget.NewLabel(fmt.Sprintf(
+		"Scan this QR code with your phone camera to open the mobile dropzone. Uploads stream directly to %s. "+
+			"The link expires in %d minutes; accept the browser's self-signed certificate warning on your local network.",
+		d.daemon.DownloadsDir(),
+		int(transfer.DefaultDropTokenTTL.Minutes()),
+	))
+	note.Wrapping = fyne.TextWrapWord
+	copyButton := widget.NewButton("Copy Link", func() {
+		d.app.Clipboard().SetContent(dropURL)
+		d.setBanner("Mobile transfer link copied to clipboard.", false, false)
+	})
+	content := container.NewPadded(container.NewVBox(
+		container.NewCenter(qrImage),
+		linkEntry,
+		note,
+		container.NewHBox(layout.NewSpacer(), copyButton),
+	))
+	content.Resize(fyne.NewSize(440, 500))
+	dialog.NewCustom("Mobile Transfer (QR)", "Close", content, d.window).Show()
+}
+
+func (d *appUI) checkForUpdates() {
+	d.setBanner("Checking GitHub Releases for updates...", true, false)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		result, err := update.Check(ctx, update.CurrentVersion)
+		fyne.Do(func() {
+			if err != nil {
+				d.setBanner("Update check failed: "+err.Error(), false, true)
+				return
+			}
+			if !result.UpdateAvailable {
+				d.setBanner(fmt.Sprintf("FlitzDrop %s is up to date (latest release: %s).", result.CurrentVersion, result.LatestVersion), false, false)
+				return
+			}
+			d.setBanner(fmt.Sprintf("Update available: %s -> %s", result.CurrentVersion, result.LatestVersion), false, false)
+			d.showUpdateDialog(result)
+		})
+	}()
+}
+
+func (d *appUI) showUpdateDialog(result update.Result) {
+	heading := widget.NewLabelWithStyle(
+		fmt.Sprintf("FlitzDrop %s is available (you have %s).", result.LatestVersion, result.CurrentVersion),
+		fyne.TextAlignLeading, fyne.TextStyle{Bold: true},
+	)
+	heading.Wrapping = fyne.TextWrapWord
+	notes := widget.NewLabel(result.Release.Notes)
+	notes.Wrapping = fyne.TextWrapWord
+	scroll := container.NewVScroll(container.NewPadded(notes))
+	scroll.SetMinSize(fyne.NewSize(540, 280))
+
+	content := container.NewVBox(
+		heading,
+		widget.NewLabel("Release notes:"),
+		scroll,
+		widget.NewLabel("FlitzDrop never downloads or replaces the running executable automatically. Open the GitHub release page to download the update yourself."),
+	)
+	updateDialog := dialog.NewCustomWithoutButtons("Update Available", content, d.window)
+	releaseURL := strings.TrimSpace(result.Release.URL)
+	if releaseURL == "" {
+		releaseURL = update.ReleasesPage
+	}
+	openButton := widget.NewButton("Open Release Page", func() {
+		if err := ui.OpenURL(releaseURL); err != nil {
+			d.setBanner("Could not open the release page: "+err.Error(), false, true)
+			return
+		}
+		updateDialog.Hide()
+	})
+	openButton.Importance = widget.HighImportance
+	laterButton := widget.NewButton("Later", func() {
+		updateDialog.Hide()
+	})
+	updateDialog.SetButtons([]fyne.CanvasObject{laterButton, openButton})
+	updateDialog.Resize(fyne.NewSize(600, 480))
+	updateDialog.Show()
+}
+
+func (d *appUI) sendTextToSelected(raw string) {
+	message := strings.TrimSpace(raw)
+	if message == "" {
+		d.setBanner("Type a message or link before sending.", false, true)
+		return
+	}
+	target := d.selectedPeerForAction()
+	if target == nil {
+		return
+	}
+	if !d.sendMu.TryLock() {
+		d.setBanner("Another transfer is already in progress.", false, true)
+		return
+	}
+	d.setBanner(fmt.Sprintf("Sending text to %s (%s)...", target.Name, target.IP), true, false)
+	go func() {
+		defer d.sendMu.Unlock()
+		result, err := transfer.SendText(*target, message)
+		fyne.Do(func() {
+			if err != nil {
+				d.setBanner("Send failed: "+err.Error(), false, true)
+				return
+			}
+			d.textEntry.SetText("")
+			d.setBanner(result, false, false)
+		})
+	}()
+}
+
+func (d *appUI) sendClipboardToSelected() {
+	target := d.selectedPeerForAction()
+	if target == nil {
+		return
+	}
+	if !d.sendMu.TryLock() {
+		d.setBanner("Another transfer is already in progress.", false, true)
+		return
+	}
+	d.setBanner(fmt.Sprintf("Sending clipboard to %s (%s)...", target.Name, target.IP), true, false)
+	go func() {
+		defer d.sendMu.Unlock()
+		result, err := transfer.SendClipboard(*target)
+		fyne.Do(func() {
+			if err != nil {
+				d.setBanner("Send failed: "+err.Error(), false, true)
+				return
+			}
+			d.setBanner(result, false, false)
+		})
+	}()
+}
+
+func (d *appUI) selectedPeerForAction() *discovery.Peer {
+	if d.selectedPeer == nil {
+		d.setBanner("Select a nearby device in the list first.", false, true)
+		return nil
+	}
+	target := *d.selectedPeer
+	return &target
+}
+
+func installPINPrompt() {
+	transfer.SetDefaultPINPrompt(func(req transfer.PINRequest) (string, error) {
+		if !ui.Available() {
+			return transfer.ReadPINFromStdin(req)
+		}
+		prompt := fmt.Sprintf("Enter the 4-digit PIN shown on %s:", req.PeerName)
+		value, ok, err := ui.PromptText("FlitzDrop Pairing", prompt, "")
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", errors.New("pairing canceled")
+		}
+		return strings.TrimSpace(value), nil
+	})
+}
+
 func (d *appUI) startSend(target discovery.Peer, paths []string) {
 	if len(paths) == 0 {
 		return
@@ -487,18 +706,12 @@ func (d *appUI) startSend(target discovery.Peer, paths []string) {
 	go func() {
 		defer d.sendMu.Unlock()
 
-		sent := 0
-		var lastMessage string
-		var sendErr error
-		for _, path := range paths {
-			message, err := transfer.Send(target, path)
-			if err != nil {
-				sendErr = fmt.Errorf("send %s: %w", filepath.Base(path), err)
-				break
-			}
-			sent++
-			lastMessage = message
+		progress := func(p transfer.Progress) {
+			fyne.Do(func() {
+				d.updateTransferProgress(p)
+			})
 		}
+		message, sendErr := transfer.SendPaths(target, paths, transfer.Options{Progress: progress})
 
 		fyne.Do(func() {
 			if sendErr != nil {
@@ -506,10 +719,10 @@ func (d *appUI) startSend(target discovery.Peer, paths []string) {
 				return
 			}
 			if len(paths) == 1 {
-				d.setBanner(fmt.Sprintf("Sent %s to %s: %s", filepath.Base(paths[0]), target.Name, lastMessage), false, false)
+				d.setBanner(fmt.Sprintf("Sent %s to %s: %s", filepath.Base(paths[0]), target.Name, message), false, false)
 				return
 			}
-			d.setBanner(fmt.Sprintf("Sent %d items to %s: %s", sent, target.Name, lastMessage), false, false)
+			d.setBanner(fmt.Sprintf("Sent %d items to %s: %s", len(paths), target.Name, message), false, false)
 		})
 	}()
 }
@@ -530,6 +743,10 @@ func (d *appUI) setBanner(message string, busy, isError bool) {
 	}
 	d.statusLabel.Refresh()
 
+	d.transferBar.Hide()
+	d.transferBar.SetValue(0)
+	d.transferDetail.Hide()
+	d.transferDetail.SetText("")
 	if busy {
 		d.progress.Show()
 		d.progress.Start()
@@ -540,6 +757,52 @@ func (d *appUI) setBanner(message string, busy, isError bool) {
 	}
 	d.statusBanner.Show()
 	d.statusBanner.Refresh()
+}
+
+func (d *appUI) updateTransferProgress(p transfer.Progress) {
+	d.progress.Stop()
+	d.progress.Hide()
+	percent := p.Percent / 100
+	if percent < 0 {
+		percent = 0
+	}
+	if percent > 1 {
+		percent = 1
+	}
+	d.transferBar.SetValue(percent)
+	d.transferBar.Show()
+	d.transferDetail.SetText(formatProgressDetail(p))
+	d.transferDetail.Show()
+	d.statusBanner.Show()
+	d.transferBar.Refresh()
+	d.transferDetail.Refresh()
+	d.statusBanner.Refresh()
+}
+
+func (d *appUI) handleIncomingProgress(p transfer.Progress) {
+	if !d.sendMu.TryLock() {
+		return
+	}
+	d.sendMu.Unlock()
+	d.updateTransferProgress(p)
+}
+
+func formatProgressDetail(p transfer.Progress) string {
+	speedMBps := p.SpeedBytesPerSec / (1024 * 1024)
+	eta := "--"
+	if p.ETA > 0 {
+		totalSeconds := int(p.ETA.Seconds() + 0.5)
+		if totalSeconds >= 3600 {
+			eta = fmt.Sprintf("%d:%02d:%02d", totalSeconds/3600, (totalSeconds%3600)/60, totalSeconds%60)
+		} else {
+			eta = fmt.Sprintf("%02d:%02d", totalSeconds/60, totalSeconds%60)
+		}
+	}
+	phase := p.Phase
+	if strings.TrimSpace(phase) == "" {
+		phase = "Transfer"
+	}
+	return fmt.Sprintf("%s  |  %.0f%%  |  %.2f MB/s  |  ETA %s", phase, p.Percent, speedMBps, eta)
 }
 
 func (d *appUI) quit() {
@@ -657,12 +920,18 @@ func flitzDropAlreadyRunning() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
-	endpoint := fmt.Sprintf("http://127.0.0.1:%d%s", discovery.DefaultPort, discovery.InfoPath)
+	endpoint := fmt.Sprintf("https://127.0.0.1:%d%s", discovery.DefaultPort, discovery.InfoPath)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return false
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Transport: &http.Transport{
+		Proxy:             nil,
+		TLSClientConfig:   security.DiscoveryTLSConfig(),
+		DisableKeepAlives: true,
+	}}
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}

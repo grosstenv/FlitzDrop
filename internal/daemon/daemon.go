@@ -3,10 +3,14 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
+	"time"
 
+	"flitzdrop/internal/config"
 	"flitzdrop/internal/transfer"
+	"flitzdrop/internal/ui"
 )
 
 // Daemon bundles the transfer server and the active device nickname.
@@ -24,12 +28,49 @@ func Start(nickname string) (*Daemon, error) {
 	if nickname == "" {
 		return nil, errors.New("device nickname cannot be empty")
 	}
+	cfg, err := config.LoadOrCreateDefault()
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(cfg.Nickname) == "" {
+		cfg.Nickname = nickname
+	}
+	return StartWithConfig(cfg)
+}
 
-	server, err := transfer.NewServer()
+// StartWithConfig starts the daemon using the supplied shared configuration so
+// nickname changes and newly trusted peers persist to the same config file.
+func StartWithConfig(cfg *config.Config) (*Daemon, error) {
+	if cfg == nil {
+		return nil, errors.New("config cannot be nil")
+	}
+	nickname := strings.TrimSpace(cfg.Nickname)
+	if nickname == "" {
+		return nil, errors.New("device nickname cannot be empty")
+	}
+
+	server, err := transfer.NewServerWithConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
 	server.SetNickname(nickname)
+	server.SetApprovalHandler(func(req transfer.ApprovalRequest) bool {
+		if !ui.Available() {
+			return false
+		}
+		message := fmt.Sprintf(
+			"%s (%s) wants to send you files or text.\nDevice ID: %s\nCertificate fingerprint: %s",
+			req.PeerName,
+			req.RemoteAddr,
+			req.DeviceID,
+			req.Fingerprint,
+		)
+		accepted, err := ui.ConfirmPairing("FlitzDrop - Pairing Request", message, req.PIN)
+		if err != nil {
+			return false
+		}
+		return accepted
+	})
 	port, err := server.Start()
 	if err != nil {
 		return nil, err
@@ -59,6 +100,38 @@ func (d *Daemon) Port() int {
 // DownloadsDir returns the folder where received files are saved.
 func (d *Daemon) DownloadsDir() string {
 	return d.server.DownloadsDir()
+}
+
+// SetProgressHandler installs a callback for incoming transfer progress.
+func (d *Daemon) SetProgressHandler(handler func(transfer.Progress)) {
+	d.mu.Lock()
+	server := d.server
+	d.mu.Unlock()
+	if server != nil {
+		server.SetProgressHandler(handler)
+	}
+}
+
+// CreateMobileDropSession creates a temporary token for the embedded mobile
+// dropzone. The token can be used for multiple uploads until ttl expires.
+func (d *Daemon) CreateMobileDropSession(ttl time.Duration) (string, error) {
+	d.mu.Lock()
+	server := d.server
+	d.mu.Unlock()
+	if server == nil {
+		return "", errors.New("daemon is not running")
+	}
+	return server.CreateDropToken(ttl)
+}
+
+// RevokeMobileDropSession invalidates a mobile dropzone token.
+func (d *Daemon) RevokeMobileDropSession(token string) {
+	d.mu.Lock()
+	server := d.server
+	d.mu.Unlock()
+	if server != nil {
+		server.RevokeDropToken(token)
+	}
 }
 
 // Rename updates the nickname reported to discovering peers.

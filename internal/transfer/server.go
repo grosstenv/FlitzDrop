@@ -3,13 +3,14 @@ package transfer
 import (
 	"archive/zip"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -18,7 +19,9 @@ import (
 	"sync"
 	"time"
 
+	"flitzdrop/internal/config"
 	"flitzdrop/internal/discovery"
+	"flitzdrop/internal/security"
 )
 
 const (
@@ -30,35 +33,93 @@ const (
 	HeaderKind = "X-FlitzDrop-Kind"
 	// KindFile marks a single-file upload.
 	KindFile = "file"
-	// KindDirectory marks a streamed zip archive of a directory.
+	// KindDirectory marks a streamed zip archive of a directory or bundle.
 	KindDirectory = "directory"
+	// HeaderEncoding identifies optional request-body compression.
+	HeaderEncoding = "X-FlitzDrop-Encoding"
+	// HeaderTransferID identifies a resumable single-file upload.
+	HeaderTransferID = "X-FlitzDrop-Transfer-ID"
+	// HeaderOffset carries the next byte offset for resume/status replies.
+	HeaderOffset = "X-FlitzDrop-Offset"
+	// HeaderChecksum carries the expected/verified SHA-256 hex digest.
+	HeaderChecksum = "X-FlitzDrop-SHA256"
+	// HeaderContentSHA256 carries the SHA-256 of the uncompressed archive.
+	HeaderContentSHA256 = "X-FlitzDrop-Content-SHA256"
+	// HeaderSavedAs carries the URL-escaped final saved file/folder name.
+	HeaderSavedAs = "X-FlitzDrop-Saved-As"
 )
 
-// Server receives files and streamed directory archives over HTTP and saves
+// Server receives files and streamed directory archives over TLS and saves
 // them into the user's Downloads folder.
 type Server struct {
 	httpServer   *http.Server
 	listener     net.Listener
 	handler      http.Handler
+	mux          *http.ServeMux
 	downloadsDir string
 	mu           sync.RWMutex
 	nickname     string
 	port         int
+
+	identity  *security.Identity
+	cfg       *config.Config
+	tlsConfig *tls.Config
+
+	pairMu          sync.RWMutex
+	approvalHandler ApprovalFunc
+	pending         map[string]*pendingPairing
+
+	dropMu     sync.RWMutex
+	dropTokens map[string]time.Time
+
+	progressMu      sync.RWMutex
+	progressHandler func(Progress)
+
+	uploadMu    sync.Mutex
+	uploadLocks map[string]*sync.Mutex
 }
 
-// NewServer creates a transfer server that saves uploads to the current user's
-// Downloads folder.
+// NewServer creates a TLS transfer server that saves uploads to the current
+// user's Downloads folder.
 func NewServer() (*Server, error) {
 	dir, err := DefaultDownloadsDir()
 	if err != nil {
 		return nil, err
 	}
-	return NewServerWithDownloads(dir)
+	cfg, err := config.LoadOrCreateDefault()
+	if err != nil {
+		return nil, err
+	}
+	return NewServerWithConfigAndDownloads(cfg, dir)
 }
 
 // NewServerWithDownloads creates a transfer server that saves uploads to the
-// specified directory. It is useful for custom download locations and tests.
+// specified directory. It uses the local device configuration for identity and
+// trusted peers.
 func NewServerWithDownloads(downloadsDir string) (*Server, error) {
+	cfg, err := config.LoadOrCreateDefault()
+	if err != nil {
+		return nil, err
+	}
+	return NewServerWithConfigAndDownloads(cfg, downloadsDir)
+}
+
+// NewServerWithConfig creates a TLS transfer server using cfg and the current
+// user's Downloads folder.
+func NewServerWithConfig(cfg *config.Config) (*Server, error) {
+	dir, err := DefaultDownloadsDir()
+	if err != nil {
+		return nil, err
+	}
+	return NewServerWithConfigAndDownloads(cfg, dir)
+}
+
+// NewServerWithConfigAndDownloads creates a TLS transfer server using cfg for
+// device identity and its trusted-peer store.
+func NewServerWithConfigAndDownloads(cfg *config.Config, downloadsDir string) (*Server, error) {
+	if cfg == nil {
+		return nil, errors.New("config cannot be nil")
+	}
 	downloadsDir = strings.TrimSpace(downloadsDir)
 	if downloadsDir == "" {
 		return nil, fmt.Errorf("downloads directory cannot be empty")
@@ -72,18 +133,38 @@ func NewServerWithDownloads(downloadsDir string) (*Server, error) {
 		return nil, fmt.Errorf("create downloads directory: %w", err)
 	}
 
+	identity, err := security.LoadOrCreateIdentity(cfg.DeviceId())
+	if err != nil {
+		return nil, err
+	}
+
 	mux := http.NewServeMux()
+	nickname := strings.TrimSpace(cfg.Nickname)
+	if nickname == "" {
+		nickname = "FlitzDrop"
+	}
 	server := &Server{
 		handler:      mux,
+		mux:          mux,
 		downloadsDir: absDir,
-		nickname:     "FlitzDrop",
+		nickname:     nickname,
+		identity:     identity,
+		cfg:          cfg,
+		tlsConfig:    identity.ServerTLSConfig(),
 	}
 	mux.HandleFunc(UploadPath, server.handleUpload)
 	mux.HandleFunc(discovery.InfoPath, server.handleInfo)
+	mux.HandleFunc(PairStartPath, server.handlePairStart)
+	mux.HandleFunc(PairVerifyPath, server.handlePairVerify)
+	mux.HandleFunc(PairCancelPath, server.handlePairCancel)
+	mux.HandleFunc(TextPath, server.handleText)
+	mux.HandleFunc(ClipboardPath, server.handleClipboard)
+	server.registerMobileRoutes()
 
 	server.httpServer = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 15 * time.Second,
+		ErrorLog:          log.New(io.Discard, "", 0),
 	}
 	return server, nil
 }
@@ -154,8 +235,10 @@ func (s *Server) Start() (int, error) {
 		return 0, errors.New("unexpected listener address type")
 	}
 
+	tlsListener := tls.NewListener(listener, s.tlsConfig)
+
 	s.mu.Lock()
-	s.listener = listener
+	s.listener = tlsListener
 	s.port = tcpAddr.Port
 	port := s.port
 	s.mu.Unlock()
@@ -163,7 +246,7 @@ func (s *Server) Start() (int, error) {
 	go func() {
 		// Serve only returns an error after shutdown or an unrecoverable
 		// listener failure; the daemon lifecycle owns cleanup.
-		_ = s.httpServer.Serve(listener)
+		_ = s.httpServer.Serve(tlsListener)
 	}()
 
 	return port, nil
@@ -177,7 +260,12 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.RLock()
-	info := discovery.Info{Nickname: s.nickname, Port: s.port}
+	info := discovery.Info{
+		Nickname:    s.nickname,
+		Port:        s.port,
+		DeviceID:    s.identity.DeviceID,
+		Fingerprint: s.identity.Fingerprint,
+	}
 	s.mu.RUnlock()
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -201,105 +289,6 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		_ = s.httpServer.Close()
 	}
 	return err
-}
-
-func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		http.Error(w, "method not allowed; use POST", http.StatusMethodNotAllowed)
-		return
-	}
-
-	rawName := r.Header.Get(HeaderFilename)
-	if decoded, err := url.PathUnescape(rawName); err == nil {
-		rawName = decoded
-	}
-	name, err := sanitizeBaseName(rawName)
-	if err != nil {
-		http.Error(w, "invalid filename", http.StatusBadRequest)
-		return
-	}
-
-	kind := strings.ToLower(strings.TrimSpace(r.Header.Get(HeaderKind)))
-	if kind == "" {
-		if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "zip") {
-			kind = KindDirectory
-		} else {
-			kind = KindFile
-		}
-	}
-
-	switch kind {
-	case KindFile:
-		s.receiveFile(w, r, name)
-	case KindDirectory:
-		s.receiveDirectory(w, r, name)
-	default:
-		http.Error(w, "unsupported upload kind", http.StatusBadRequest)
-	}
-}
-
-func (s *Server) receiveFile(w http.ResponseWriter, r *http.Request, name string) {
-	file, finalPath, err := reserveUniqueFile(s.downloadsDir, name)
-	if err != nil {
-		http.Error(w, "could not create destination file", http.StatusInternalServerError)
-		return
-	}
-
-	keep := false
-	defer func() {
-		if !keep {
-			_ = os.Remove(finalPath)
-		}
-	}()
-
-	if _, err := io.Copy(file, r.Body); err != nil {
-		_ = file.Close()
-		http.Error(w, "failed while receiving file", http.StatusInternalServerError)
-		return
-	}
-	if err := file.Close(); err != nil {
-		http.Error(w, "failed to finish saving file", http.StatusInternalServerError)
-		return
-	}
-	keep = true
-
-	savedName := filepath.Base(finalPath)
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("X-FlitzDrop-Saved-As", url.PathEscape(savedName))
-	w.WriteHeader(http.StatusCreated)
-	_, _ = fmt.Fprintf(w, "Saved %q to Downloads.\n", savedName)
-}
-
-func (s *Server) receiveDirectory(w http.ResponseWriter, r *http.Request, rootName string) {
-	tmpFile, err := os.CreateTemp(s.downloadsDir, ".flitzdrop-upload-*.zip")
-	if err != nil {
-		http.Error(w, "could not create temporary archive", http.StatusInternalServerError)
-		return
-	}
-	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
-
-	if _, err := io.Copy(tmpFile, r.Body); err != nil {
-		_ = tmpFile.Close()
-		http.Error(w, "failed while receiving directory archive", http.StatusInternalServerError)
-		return
-	}
-	if err := tmpFile.Close(); err != nil {
-		http.Error(w, "failed to finish receiving directory archive", http.StatusInternalServerError)
-		return
-	}
-
-	savedName, err := extractArchive(tmpPath, s.downloadsDir, rootName)
-	if err != nil {
-		http.Error(w, "invalid or corrupted directory archive", http.StatusBadRequest)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("X-FlitzDrop-Saved-As", url.PathEscape(savedName))
-	w.WriteHeader(http.StatusCreated)
-	_, _ = fmt.Fprintf(w, "Extracted %q to Downloads.\n", savedName)
 }
 
 func sanitizeBaseName(name string) (string, error) {

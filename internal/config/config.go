@@ -3,6 +3,9 @@ package config
 
 import (
 	"bufio"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,21 +14,32 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 )
 
 const configFileName = "config.json"
 
-// Config contains the persisted settings for this FlitzDrop device.
-type Config struct {
-	Nickname string `json:"nickname"`
-	path     string
+// TrustedPeer is a previously approved peer device. Approval is bound to both
+// the peer's stable device ID and the SHA-256 fingerprint of its TLS
+// certificate, so a changed certificate requires pairing again.
+type TrustedPeer struct {
+	DeviceID    string `json:"device_id"`
+	Name        string `json:"name,omitempty"`
+	Fingerprint string `json:"fingerprint"`
+	ApprovedAt  string `json:"approved_at,omitempty"`
 }
 
-// Path returns the platform-specific location of FlitzDrop's config file.
-//
-// Linux:   ~/.config/flitzdrop/config.json
-// Windows: %AppData%\FlitzDrop\config.json
-func Path() (string, error) {
+// Config contains the persisted settings for this FlitzDrop device.
+type Config struct {
+	Nickname     string        `json:"nickname"`
+	DeviceID     string        `json:"device_id,omitempty"`
+	TrustedPeers []TrustedPeer `json:"trusted_peers,omitempty"`
+	path         string
+	mu           sync.RWMutex
+}
+
+// Dir returns the platform-specific FlitzDrop configuration directory.
+func Dir() (string, error) {
 	if runtime.GOOS == "windows" {
 		appData := os.Getenv("APPDATA")
 		if appData == "" {
@@ -35,14 +49,35 @@ func Path() (string, error) {
 			}
 			appData = dir
 		}
-		return filepath.Join(appData, "FlitzDrop", configFileName), nil
+		return filepath.Join(appData, "FlitzDrop"), nil
 	}
 
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("determine home directory: %w", err)
 	}
-	return filepath.Join(home, ".config", "flitzdrop", configFileName), nil
+	return filepath.Join(home, ".config", "flitzdrop"), nil
+}
+
+// Path returns the platform-specific location of FlitzDrop's config file.
+//
+// Linux/macOS: ~/.config/flitzdrop/config.json
+// Windows:     %AppData%\FlitzDrop\config.json
+func Path() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, configFileName), nil
+}
+
+// NewDeviceID generates a random stable identifier for this device.
+func NewDeviceID() (string, error) {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", fmt.Errorf("generate device id: %w", err)
+	}
+	return hex.EncodeToString(buf[:]), nil
 }
 
 // Load reads the saved configuration. On first run, when no config file
@@ -61,6 +96,9 @@ func LoadWithIO(in io.Reader, out io.Writer) (*Config, error) {
 
 	cfg, err := loadFile(path)
 	if err == nil {
+		if err := ensureDeviceID(cfg, path); err != nil {
+			return nil, err
+		}
 		return cfg, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
@@ -77,7 +115,14 @@ func LoadExisting() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	return loadFile(path)
+	cfg, err := loadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureDeviceID(cfg, path); err != nil {
+		return nil, err
+	}
+	return cfg, nil
 }
 
 // LoadOrCreateDefault reads the saved configuration and, when no config file
@@ -92,6 +137,9 @@ func LoadOrCreateDefault() (*Config, error) {
 
 	cfg, err := loadFile(path)
 	if err == nil {
+		if err := ensureDeviceID(cfg, path); err != nil {
+			return nil, err
+		}
 		return cfg, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
@@ -118,7 +166,11 @@ func Create(nickname string) (*Config, error) {
 	if name == "" {
 		name = systemHostname()
 	}
-	cfg := &Config{Nickname: name, path: path}
+	deviceID, err := NewDeviceID()
+	if err != nil {
+		return nil, err
+	}
+	cfg := &Config{Nickname: name, DeviceID: deviceID, path: path}
 	if err := saveFile(path, cfg); err != nil {
 		return nil, fmt.Errorf("save config: %w", err)
 	}
@@ -132,13 +184,19 @@ func (c *Config) Rename(newName string) error {
 		return errors.New("device nickname cannot be empty")
 	}
 
-	path := c.path
-	if path == "" {
-		var err error
-		path, err = Path()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	path, err := c.resolvePathLocked()
+	if err != nil {
+		return err
+	}
+	if c.DeviceID == "" {
+		deviceID, err := NewDeviceID()
 		if err != nil {
 			return err
 		}
+		c.DeviceID = deviceID
 	}
 
 	previousName := c.Nickname
@@ -149,6 +207,168 @@ func (c *Config) Rename(newName string) error {
 	}
 	c.path = path
 	return nil
+}
+
+// DeviceId returns the stable device identifier, generating and persisting one
+// if the configuration predates device IDs.
+func (c *Config) DeviceId() string {
+	c.mu.RLock()
+	id := c.DeviceID
+	c.mu.RUnlock()
+	if id != "" {
+		return id
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.DeviceID != "" {
+		return c.DeviceID
+	}
+	id, err := NewDeviceID()
+	if err != nil {
+		return ""
+	}
+	c.DeviceID = id
+	if path, err := c.resolvePathLocked(); err == nil {
+		_ = saveFile(path, c)
+	}
+	return id
+}
+
+// IsTrusted reports whether deviceID is trusted with exactly fingerprint.
+func (c *Config) IsTrusted(deviceID, fingerprint string) bool {
+	deviceID = strings.TrimSpace(deviceID)
+	fingerprint = normalizeFingerprint(fingerprint)
+	if deviceID == "" || fingerprint == "" {
+		return false
+	}
+
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, peer := range c.TrustedPeers {
+		if peer.DeviceID != deviceID {
+			continue
+		}
+		stored := normalizeFingerprint(peer.Fingerprint)
+		if len(stored) == len(fingerprint) &&
+			subtle.ConstantTimeCompare([]byte(stored), []byte(fingerprint)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// TrustedPeer returns a saved trusted peer by device ID.
+func (c *Config) TrustedPeer(deviceID string) (TrustedPeer, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, peer := range c.TrustedPeers {
+		if peer.DeviceID == deviceID {
+			return peer, true
+		}
+	}
+	return TrustedPeer{}, false
+}
+
+// TrustedPeersList returns a copy of all trusted peers.
+func (c *Config) TrustedPeersList() []TrustedPeer {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]TrustedPeer, len(c.TrustedPeers))
+	copy(out, c.TrustedPeers)
+	return out
+}
+
+// TrustPeer adds or updates a trusted peer and persists the configuration.
+func (c *Config) TrustPeer(peer TrustedPeer) error {
+	peer.DeviceID = strings.TrimSpace(peer.DeviceID)
+	peer.Name = strings.TrimSpace(peer.Name)
+	peer.Fingerprint = normalizeFingerprint(peer.Fingerprint)
+	if peer.DeviceID == "" || peer.Fingerprint == "" {
+		return errors.New("trusted peer requires device id and fingerprint")
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	path, err := c.resolvePathLocked()
+	if err != nil {
+		return err
+	}
+
+	previous := append([]TrustedPeer(nil), c.TrustedPeers...)
+	updated := false
+	for index := range c.TrustedPeers {
+		if c.TrustedPeers[index].DeviceID == peer.DeviceID {
+			c.TrustedPeers[index] = peer
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		c.TrustedPeers = append(c.TrustedPeers, peer)
+	}
+	if err := saveFile(path, c); err != nil {
+		c.TrustedPeers = previous
+		return fmt.Errorf("save config: %w", err)
+	}
+	c.path = path
+	return nil
+}
+
+// ForgetPeer removes a trusted peer from the store.
+func (c *Config) ForgetPeer(deviceID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	path, err := c.resolvePathLocked()
+	if err != nil {
+		return err
+	}
+
+	previous := append([]TrustedPeer(nil), c.TrustedPeers...)
+	filtered := c.TrustedPeers[:0]
+	for _, peer := range c.TrustedPeers {
+		if peer.DeviceID != deviceID {
+			filtered = append(filtered, peer)
+		}
+	}
+	c.TrustedPeers = filtered
+	if err := saveFile(path, c); err != nil {
+		c.TrustedPeers = previous
+		return fmt.Errorf("save config: %w", err)
+	}
+	c.path = path
+	return nil
+}
+
+// Save persists the configuration to disk.
+func (c *Config) Save() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	path, err := c.resolvePathLocked()
+	if err != nil {
+		return err
+	}
+	if c.DeviceID == "" {
+		deviceID, err := NewDeviceID()
+		if err != nil {
+			return err
+		}
+		c.DeviceID = deviceID
+	}
+	if err := saveFile(path, c); err != nil {
+		return err
+	}
+	c.path = path
+	return nil
+}
+
+func (c *Config) resolvePathLocked() (string, error) {
+	if c.path != "" {
+		return c.path, nil
+	}
+	return Path()
 }
 
 func loadFile(path string) (*Config, error) {
@@ -165,7 +385,29 @@ func loadFile(path string) (*Config, error) {
 	if cfg.Nickname == "" {
 		return nil, fmt.Errorf("config %s: device nickname is empty", path)
 	}
+	for index := range cfg.TrustedPeers {
+		cfg.TrustedPeers[index].Fingerprint = normalizeFingerprint(cfg.TrustedPeers[index].Fingerprint)
+	}
 	return cfg, nil
+}
+
+func ensureDeviceID(cfg *Config, path string) error {
+	cfg.mu.Lock()
+	defer cfg.mu.Unlock()
+	if cfg.DeviceID != "" {
+		return nil
+	}
+	deviceID, err := NewDeviceID()
+	if err != nil {
+		return err
+	}
+	cfg.DeviceID = deviceID
+	if err := saveFile(path, cfg); err != nil {
+		cfg.DeviceID = ""
+		return fmt.Errorf("save device id: %w", err)
+	}
+	cfg.path = path
+	return nil
 }
 
 func promptAndSave(path string, in io.Reader, out io.Writer) (*Config, error) {
@@ -189,7 +431,11 @@ func promptAndSave(path string, in io.Reader, out io.Writer) (*Config, error) {
 		name = defaultName
 	}
 
-	cfg := &Config{Nickname: name, path: path}
+	deviceID, err := NewDeviceID()
+	if err != nil {
+		return nil, err
+	}
+	cfg := &Config{Nickname: name, DeviceID: deviceID, path: path}
 	if err := saveFile(path, cfg); err != nil {
 		return nil, fmt.Errorf("save config: %w", err)
 	}
@@ -204,6 +450,13 @@ func systemHostname() string {
 		}
 	}
 	return "FlitzDrop"
+}
+
+func normalizeFingerprint(fingerprint string) string {
+	cleaned := strings.ToLower(strings.TrimSpace(fingerprint))
+	cleaned = strings.ReplaceAll(cleaned, ":", "")
+	cleaned = strings.ReplaceAll(cleaned, " ", "")
+	return cleaned
 }
 
 func saveFile(path string, cfg *Config) error {

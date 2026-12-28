@@ -12,6 +12,8 @@ import (
 	"flitzdrop/internal/config"
 	"flitzdrop/internal/desktop"
 	"flitzdrop/internal/install"
+	"flitzdrop/internal/transfer"
+	"flitzdrop/internal/ui"
 )
 
 var appIcon []byte
@@ -24,6 +26,38 @@ func SetAppIcon(icon []byte) {
 // NewRootCmd builds the root FlitzDrop command and its subcommands.
 func init() {
 	cobra.MousetrapHelpText = ""
+	transfer.SetDefaultPINPrompt(func(req transfer.PINRequest) (string, error) {
+		if ui.Available() {
+			prompt := fmt.Sprintf("Enter the 4-digit PIN shown on %s:", req.PeerName)
+			value, ok, err := ui.PromptText("FlitzDrop Pairing", prompt, "")
+			if err != nil {
+				return "", err
+			}
+			if !ok {
+				return "", errors.New("pairing canceled")
+			}
+			return strings.TrimSpace(value), nil
+		}
+		return transfer.ReadPINFromStdin(req)
+	})
+}
+
+func confirmPairing(req transfer.ApprovalRequest) bool {
+	if !ui.Available() {
+		return false
+	}
+	message := fmt.Sprintf(
+		"%s (%s) wants to send you files or text.\nDevice ID: %s\nCertificate fingerprint: %s",
+		req.PeerName,
+		req.RemoteAddr,
+		req.DeviceID,
+		req.Fingerprint,
+	)
+	accepted, err := ui.ConfirmPairing("FlitzDrop - Pairing Request", message, req.PIN)
+	if err != nil {
+		return false
+	}
+	return accepted
 }
 
 func NewRootCmd() *cobra.Command {
@@ -53,7 +87,10 @@ func NewRootCmd() *cobra.Command {
 		newDaemonCmd(),
 		newPeersCmd(),
 		newSendCmd(),
+		newTextCmd(),
+		newClipCmd(),
 		newRenameCmd(),
+		newCheckUpdateCmd(),
 		newInstallCmd(),
 		newUninstallCmd(),
 	)

@@ -28,17 +28,18 @@ func newDaemonCmd() *cobra.Command {
 				return err
 			}
 
-			server, err := transfer.NewServer()
+			server, err := transfer.NewServerWithConfig(cfg)
 			if err != nil {
 				return err
 			}
 			server.SetNickname(cfg.Nickname)
+			server.SetApprovalHandler(confirmPairing)
 			port, err := server.Start()
 			if err != nil {
 				return err
 			}
 
-			fmt.Fprintf(out, "FlitzDrop daemon started as %q on HTTP port %d.\n", cfg.Nickname, port)
+			fmt.Fprintf(out, "FlitzDrop daemon started as %q on HTTPS port %d.\n", cfg.Nickname, port)
 			fmt.Fprintf(out, "Receiving files in: %s\n", server.DownloadsDir())
 			fmt.Fprintln(out, "Press Ctrl+C to stop.")
 

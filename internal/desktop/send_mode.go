@@ -25,6 +25,7 @@ func RunSendWindow(ctx context.Context, icon []byte, localPath string, out io.Wr
 	if !hasDisplay() {
 		return fmt.Errorf("graphical desktop session required")
 	}
+	installPINPrompt()
 
 	absPath, err := filepath.Abs(localPath)
 	if err != nil {
@@ -43,6 +44,10 @@ func RunSendWindow(ctx context.Context, icon []byte, localPath string, out io.Wr
 	w.CenterOnScreen()
 
 	statusLabel := widget.NewLabel("Scanning local network for nearby devices...")
+	progressBar := widget.NewProgressBar()
+	progressBar.Hide()
+	progressDetail := widget.NewLabel("")
+	progressDetail.Hide()
 	var peers []discovery.Peer
 
 	list := widget.NewList(
@@ -71,10 +76,23 @@ func RunSendWindow(ctx context.Context, icon []byte, localPath string, out io.Wr
 		}
 		sending = true
 		statusLabel.SetText(fmt.Sprintf("Sending %q to %s (%s)...", baseName, target.Name, target.IP))
+		progressBar.Show()
+		progressBar.SetValue(0)
+		progressDetail.Show()
+		progressDetail.SetText("")
 		go func() {
-			msg, sendErr := transfer.Send(target, absPath)
+			msg, sendErr := transfer.SendWithOptions(target, absPath, transfer.Options{
+				Progress: func(p transfer.Progress) {
+					fyne.Do(func() {
+						progressBar.SetValue(p.Percent / 100)
+						progressDetail.SetText(formatProgressDetail(p))
+					})
+				},
+			})
 			fyne.Do(func() {
 				sending = false
+				progressBar.Hide()
+				progressDetail.Hide()
 				if sendErr != nil {
 					statusLabel.SetText("Send failed: " + sendErr.Error())
 					dialog.ShowError(sendErr, w)
@@ -122,7 +140,7 @@ func RunSendWindow(ctx context.Context, icon []byte, localPath string, out io.Wr
 	)
 
 	w.SetContent(container.NewBorder(
-		container.NewVBox(header, widget.NewSeparator(), statusLabel),
+		container.NewVBox(header, widget.NewSeparator(), statusLabel, progressBar, progressDetail),
 		container.NewBorder(nil, nil, nil, widget.NewButton("Cancel", fyneApp.Quit)),
 		nil, nil,
 		list,

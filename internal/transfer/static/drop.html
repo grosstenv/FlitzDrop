@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FlitzDrop - Mobile Dropzone</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f141a; --panel:#18212b; --border:#2a3948; --text:#e6edf3; --muted:#8fa3b8; --primary:#38bdf8; --ok:#22c55e; --err:#ef4444; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; background:radial-gradient(circle at top,#152536 0,var(--bg) 55%); color:var(--text); padding:20px; }
+  main { max-width:640px; margin:0 auto; }
+  h1 { font-size:1.5rem; margin:0 0 6px; display:flex; align-items:center; gap:8px; }
+  p.sub { color:var(--muted); margin:0 0 18px; line-height:1.45; font-size:.95rem; }
+  .drop { background:var(--panel); border:2px dashed var(--border); border-radius:16px; padding:28px 18px; text-align:center; transition:border-color .15s, background .15s; }
+  .drop.hover { border-color:var(--primary); background:#1b2c3b; }
+  .drop .icon { font-size:2.2rem; margin-bottom:8px; }
+  .drop strong { display:block; font-size:1.05rem; margin-bottom:6px; }
+  .drop small { color:var(--muted); display:block; }
+  .pick { display:inline-block; margin-top:16px; background:var(--primary); color:#081522; font-weight:700; padding:12px 20px; border-radius:10px; cursor:pointer; }
+  input[type=file] { display:none; }
+  .list { margin-top:18px; display:flex; flex-direction:column; gap:10px; }
+  .item { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px; }
+  .row { display:flex; justify-content:space-between; gap:10px; font-size:.9rem; align-items:baseline; }
+  .name { overflow-wrap:anywhere; font-weight:600; }
+  .status { color:var(--muted); white-space:nowrap; }
+  .status.ok { color:var(--ok); }
+  .status.err { color:var(--err); }
+  .track { height:8px; background:#0d1318; border-radius:999px; overflow:hidden; margin-top:8px; }
+  .bar { height:100%; width:0; background:linear-gradient(90deg,var(--primary),#818cf8); transition:width .1s linear; }
+  .item.done .bar { background:var(--ok); }
+  .note { color:var(--muted); font-size:.8rem; margin-top:18px; line-height:1.4; text-align:center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>⚡ FlitzDrop</h1>
+  <p class="sub">Send files from this phone directly to the computer's <strong>Downloads</strong> folder over your local network.</p>
+  <div id="drop" class="drop">
+    <div class="icon">📤</div>
+    <strong>Drop files here</strong>
+    <small>or tap below to choose files from this device</small>
+    <label class="pick" for="picker">Choose Files</label>
+    <input id="picker" type="file" multiple>
+  </div>
+  <div id="list" class="list"></div>
+  <p class="note">Transfers are encrypted over HTTPS on your local network. If the browser shows a certificate warning for this local address, continue to this page. Keep this tab open until uploads finish.</p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var token = new URLSearchParams(window.location.search).get('token') || '';
+  var drop = document.getElementById('drop');
+  var picker = document.getElementById('picker');
+  var list = document.getElementById('list');
+  var queue = [];
+  var busy = false;
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    var units = ['KB', 'MB', 'GB', 'TB'];
+    var value = bytes / 1024;
+    var index = 0;
+    while (value >= 1024 && index < units.length - 1) { value /= 1024; index++; }
+    return value.toFixed(value >= 10 ? 0 : 1) + ' ' + units[index];
+  }
+
+  function addItem(file) {
+    var el = document.createElement('div');
+    el.className = 'item';
+    var row = document.createElement('div');
+    row.className = 'row';
+    var name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = file.name;
+    var status = document.createElement('span');
+    status.className = 'status';
+    status.textContent = 'Queued';
+    row.appendChild(name);
+    row.appendChild(status);
+    var track = document.createElement('div');
+    track.className = 'track';
+    var bar = document.createElement('div');
+    bar.className = 'bar';
+    track.appendChild(bar);
+    el.appendChild(row);
+    el.appendChild(track);
+    list.appendChild(el);
+    queue.push({ file: file, el: el, bar: bar, status: status });
+    runQueue();
+  }
+
+  function runQueue() {
+    if (busy || queue.length === 0) return;
+    busy = true;
+    var job = queue.shift();
+    var started = Date.now();
+    var xhr = new XMLHttpRequest();
+    var url = '/drop/upload?token=' + encodeURIComponent(token) + '&name=' + encodeURIComponent(job.file.name);
+    xhr.open('POST', url, true);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = function (event) {
+      if (!event.lengthComputable) return;
+      var pct = Math.min(100, Math.round(event.loaded / event.total * 100));
+      job.bar.style.width = pct + '%';
+      var seconds = Math.max(0.1, (Date.now() - started) / 1000);
+      var speed = event.loaded / seconds;
+      job.status.textContent = pct + '% • ' + formatBytes(speed) + '/s';
+    };
+    xhr.onload = function () {
+      var ok = xhr.status >= 200 && xhr.status < 300;
+      if (ok) {
+        job.bar.style.width = '100%';
+        job.el.classList.add('done');
+        job.status.className = 'status ok';
+        job.status.textContent = 'Saved in Downloads';
+      } else {
+        var message = 'Upload failed';
+        try { message = JSON.parse(xhr.responseText).error || message; } catch (e) {}
+        job.status.className = 'status err';
+        job.status.textContent = message;
+      }
+      busy = false;
+      runQueue();
+    };
+    xhr.onerror = function () {
+      job.status.className = 'status err';
+      job.status.textContent = 'Network error';
+      busy = false;
+      runQueue();
+    };
+    xhr.send(job.file);
+  }
+
+  function handleFiles(files) {
+    for (var i = 0; i < files.length; i++) addItem(files[i]);
+  }
+
+  picker.addEventListener('change', function () {
+    if (picker.files && picker.files.length) handleFiles(picker.files);
+    picker.value = '';
+  });
+  ['dragenter', 'dragover'].forEach(function (name) {
+    drop.addEventListener(name, function (event) {
+      event.preventDefault(); event.stopPropagation();
+      drop.classList.add('hover');
+    });
+  });
+  ['dragleave', 'drop'].forEach(function (name) {
+    drop.addEventListener(name, function (event) {
+      event.preventDefault(); event.stopPropagation();
+      drop.classList.remove('hover');
+    });
+  });
+  drop.addEventListener('drop', function (event) {
+    if (event.dataTransfer && event.dataTransfer.files) handleFiles(event.dataTransfer.files);
+  });
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) { e.preventDefault(); });
+})();
+</script>
+</body>
+</html>

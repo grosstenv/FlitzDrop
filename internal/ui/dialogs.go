@@ -31,6 +31,7 @@ const (
 	kindPickPeer    = "pick-peer"
 	kindPickFile    = "pick-file"
 	kindPromptText  = "prompt-text"
+	kindConfirmPair = "confirm-pair"
 	errNoDisplayMsg = "graphical desktop session is not available"
 )
 
@@ -40,6 +41,7 @@ type dialogRequest struct {
 	Message string           `json:"message,omitempty"`
 	Prompt  string           `json:"prompt,omitempty"`
 	Initial string           `json:"initial,omitempty"`
+	PIN     string           `json:"pin,omitempty"`
 	Peers   []discovery.Peer `json:"peers,omitempty"`
 }
 
@@ -47,6 +49,7 @@ type dialogResponse struct {
 	Canceled bool            `json:"canceled,omitempty"`
 	Path     string          `json:"path,omitempty"`
 	Text     string          `json:"text,omitempty"`
+	Accepted bool            `json:"accepted,omitempty"`
 	Peer     *discovery.Peer `json:"peer,omitempty"`
 }
 
@@ -78,11 +81,6 @@ func PickFile(title string) (string, error) {
 
 // PromptText shows a single-line text prompt and returns the entered value.
 func PromptText(title, prompt, initial string) (string, bool, error) {
-	if initial == "" {
-		if host, err := os.Hostname(); err == nil && host != "" {
-			initial = host
-		}
-	}
 	resp, err := runDialog(dialogRequest{
 		Kind:    kindPromptText,
 		Title:   title,
@@ -96,6 +94,24 @@ func PromptText(title, prompt, initial string) (string, bool, error) {
 		return "", false, nil
 	}
 	return resp.Text, true, nil
+}
+
+// ConfirmPairing asks the local user to accept or reject an unknown peer. The
+// 4-digit PIN shown here must be entered on the sending device.
+func ConfirmPairing(title, message, pin string) (bool, error) {
+	resp, err := runDialog(dialogRequest{
+		Kind:    kindConfirmPair,
+		Title:   title,
+		Message: message,
+		PIN:     pin,
+	})
+	if err != nil {
+		return false, err
+	}
+	if resp.Canceled {
+		return false, nil
+	}
+	return resp.Accepted, nil
 }
 
 // PickPeer lets the user choose one of the discovered peers.
@@ -300,6 +316,29 @@ func runDialogHelper(reqPath, respPath string) error {
 				list.Select(0)
 			}
 		})
+
+	case kindConfirmPair:
+		message := widget.NewLabel(req.Message)
+		message.Wrapping = fyne.TextWrapWord
+		pinLabel := widget.NewLabelWithStyle("Pairing PIN: "+req.PIN, fyne.TextAlignCenter, fyne.TextStyle{Bold: true, Monospace: true})
+		hint := widget.NewLabel("Only accept if you initiated this transfer and the sender can enter this PIN.")
+		hint.Wrapping = fyne.TextWrapWord
+		reject := widget.NewButton("Reject", func() { finish(dialogResponse{Canceled: true}) })
+		accept := widget.NewButton("Accept", func() { finish(dialogResponse{Accepted: true}) })
+		accept.Importance = widget.HighImportance
+		window.SetContent(container.NewBorder(
+			nil,
+			container.NewVBox(widget.NewSeparator(), container.NewHBox(layout.NewSpacer(), reject, accept)),
+			nil, nil,
+			container.NewPadded(container.NewVBox(
+				widget.NewLabelWithStyle("Incoming pairing request", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+				message,
+				widget.NewSeparator(),
+				pinLabel,
+				hint,
+			)),
+		))
+		window.Resize(fyne.NewSize(500, 280))
 
 	case kindPromptText:
 		entry := widget.NewEntry()

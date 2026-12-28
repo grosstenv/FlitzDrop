@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"flitzdrop/internal/security"
 )
 
 const (
@@ -31,20 +33,24 @@ const (
 const (
 	defaultDiscoveryTimeout = 5 * time.Second
 	// DefaultTimeout is the default duration of one single-pass peer scan.
-	DefaultTimeout     = defaultDiscoveryTimeout
-	responseTimeout    = 800 * time.Millisecond
-	maxConcurrentScans = 64
+	DefaultTimeout  = defaultDiscoveryTimeout
+	responseTimeout = 800 * time.Millisecond
+	// maxConcurrentScans keeps local subnet discovery gentle on routers,
+	// firewalls and antivirus heuristics.
+	maxConcurrentScans = 25
 	maxInfoBody        = 64 << 10
 )
 
 // Peer represents a FlitzDrop device discovered on the local network.
 type Peer struct {
-	Name string `json:"name"`
-	IP   string `json:"ip"`
-	Port int    `json:"port"`
+	Name        string `json:"name"`
+	IP          string `json:"ip"`
+	Port        int    `json:"port"`
+	DeviceID    string `json:"device_id,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
-// Address returns the peer's HTTP address in host:port form.
+// Address returns the peer's HTTPS address in host:port form.
 func (p Peer) Address() string {
 	return net.JoinHostPort(p.IP, strconv.Itoa(p.Port))
 }
@@ -56,8 +62,10 @@ func (p Peer) DisplayLabel() string {
 
 // Info is the JSON payload returned by GET /info.
 type Info struct {
-	Nickname string `json:"nickname"`
-	Port     int    `json:"port"`
+	Nickname    string `json:"nickname"`
+	Port        int    `json:"port"`
+	DeviceID    string `json:"device_id,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 type scanTarget struct {
@@ -90,6 +98,7 @@ func DiscoverPeers(timeout time.Duration) ([]Peer, error) {
 		DisableKeepAlives:     true,
 		ResponseHeaderTimeout: responseTimeout,
 		TLSHandshakeTimeout:   DialTimeout,
+		TLSClientConfig:       security.DiscoveryTLSConfig(),
 	}
 	client := &http.Client{Transport: transport}
 	defer client.CloseIdleConnections()
@@ -137,7 +146,7 @@ func queryPeer(parent context.Context, client *http.Client, ip string, port int)
 	ctx, cancel := context.WithTimeout(parent, DialTimeout+responseTimeout)
 	defer cancel()
 
-	endpoint := "http://" + net.JoinHostPort(ip, strconv.Itoa(port)) + InfoPath
+	endpoint := "https://" + net.JoinHostPort(ip, strconv.Itoa(port)) + InfoPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return Peer{}, false
@@ -168,7 +177,79 @@ func queryPeer(parent context.Context, client *http.Client, ip string, port int)
 		peerPort = port
 	}
 
-	return Peer{Name: name, IP: ip, Port: peerPort}, true
+	deviceID, fingerprint := peerCertificate(resp)
+	if deviceID == "" {
+		return Peer{}, false
+	}
+	if advertised := strings.TrimSpace(info.DeviceID); advertised != "" && advertised != deviceID {
+		return Peer{}, false
+	}
+	if advertised := strings.TrimSpace(info.Fingerprint); advertised != "" && !security.EqualFingerprint(advertised, fingerprint) {
+		return Peer{}, false
+	}
+
+	return Peer{
+		Name:        name,
+		IP:          ip,
+		Port:        peerPort,
+		DeviceID:    deviceID,
+		Fingerprint: fingerprint,
+	}, true
+}
+
+func peerCertificate(resp *http.Response) (string, string) {
+	if resp == nil || resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+		return "", ""
+	}
+	cert := resp.TLS.PeerCertificates[0]
+	return strings.TrimSpace(cert.Subject.CommonName), security.Fingerprint(cert)
+}
+
+// LocalIPv4Addresses returns this machine's non-loopback IPv4 LAN addresses
+// ordered with common private ranges first.
+func LocalIPv4Addresses() []string {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			ip := ipv4FromAddr(addr)
+			if ip == nil || !isScannableIPv4(ip) {
+				continue
+			}
+			seen[ip.String()] = struct{}{}
+		}
+	}
+	addresses := make([]string, 0, len(seen))
+	for ip := range seen {
+		addresses = append(addresses, ip)
+	}
+	sort.Slice(addresses, func(i, j int) bool {
+		left, right := net.ParseIP(addresses[i]).To4(), net.ParseIP(addresses[j]).To4()
+		if left == nil || right == nil {
+			return addresses[i] < addresses[j]
+		}
+		lp, rp := subnetPriority(left), subnetPriority(right)
+		if lp != rp {
+			return lp < rp
+		}
+		for index := 0; index < 4; index++ {
+			if left[index] != right[index] {
+				return left[index] < right[index]
+			}
+		}
+		return false
+	})
+	return addresses
 }
 
 // scanTargets returns every host address (1-254) in the /24 subnet
