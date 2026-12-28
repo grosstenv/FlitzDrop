@@ -28,6 +28,25 @@ func switchHome(t *testing.T, root string) {
 	t.Helper()
 	t.Setenv("HOME", root)
 	t.Setenv("APPDATA", filepath.Join(root, "AppData", "Roaming"))
+	t.Setenv("XDG_CONFIG_HOME", "")
+}
+
+func testConfigDir(t *testing.T) string {
+	t.Helper()
+	if base, err := os.UserConfigDir(); err == nil {
+		candidate := filepath.Join(base, "flitzdrop")
+		if _, statErr := os.Stat(filepath.Join(candidate, "tls", "identity.crt")); statErr == nil {
+			return candidate
+		}
+	}
+	// On macOS FlitzDrop keeps its config under ~/.config/flitzdrop while
+	// os.UserConfigDir points at Application Support, so fall back to the
+	// production resolver when the candidate is not present.
+	dir, err := config.Dir()
+	if err != nil {
+		t.Fatalf("resolve config directory: %v", err)
+	}
+	return dir
 }
 
 func startTestServer(t *testing.T, home string, approvals chan ApprovalRequest) *testDevice {
@@ -145,11 +164,14 @@ func TestSendFilePairsAndThenTrustsPeer(t *testing.T) {
 	}
 
 	switchHome(t, filepath.Join(root, "sender"))
-	senderIdentity, err := os.ReadFile(filepath.Join(root, "sender", ".config", "flitzdrop", "tls", "identity.crt"))
+	senderIdentityPath := filepath.Join(testConfigDir(t), "tls", "identity.crt")
+	senderIdentity, err := os.ReadFile(senderIdentityPath)
 	if err != nil {
-		t.Fatalf("read sender certificate: %v", err)
+		t.Fatalf("read sender certificate %s: %v", senderIdentityPath, err)
 	}
-	_ = senderIdentity
+	if len(senderIdentity) == 0 {
+		t.Fatal("sender certificate is empty")
+	}
 	if _, ok := receiver.cfg.TrustedPeer(senderCfg.DeviceId()); !ok {
 		t.Fatalf("sender was not saved as a trusted peer")
 	}
