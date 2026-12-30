@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FlitzDrop — Instant LAN File Transfer</title>
+  <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/grosstenv/FlitzDrop/refs/heads/main/internal/desktop/icon.png" />
+  <style>
+    :root {
+      
+      --bg: #0b0f19;
+      --surface: #131a2a;
+      --border: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0284c7;
+      --accent-glow: rgba(56, 189, 248, 0.18);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      transition: background-color 0.3s ease;
+    }
+
+    .container { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+    
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 18px 0;
+      position: sticky;
+      top: 0;
+      background: rgba(11, 15, 25, 0.85);
+      backdrop-filter: blur(10px);
+      z-index: 10;
+    }
+    .nav { display: flex; justify-content: space-between; align-items: center; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.2rem; text-decoration: none; color: var(--text); }
+    .brand img { width: 28px; height: 28px; border-radius: 6px; object-fit: contain; }
+    .nav-links { display: flex; gap: 24px; align-items: center; }
+    .nav-links a { color: var(--muted); text-decoration: none; font-size: 0.95rem; transition: color 0.2s; }
+    .nav-links a:hover { color: var(--accent); }
+
+    
+    .hero { text-align: center; padding: 80px 0 60px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--accent-glow);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 24px;
+    }
+    .badge img { width: 16px; height: 16px; }
+    h1 { font-size: clamp(2.2rem, 5vw, 3.5rem); line-height: 1.15; margin-bottom: 20px; letter-spacing: -0.02em; }
+    .hero p { color: var(--muted); font-size: 1.15rem; max-width: 640px; margin: 0 auto 36px; }
+
+    
+    .cta-group { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; margin-bottom: 16px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 14px 28px; border-radius: 10px; font-weight: 600; font-size: 1rem;
+      text-decoration: none; transition: all 0.2s; cursor: pointer; border: none;
+    }
+    .btn-primary { background: var(--accent); color: #090d16; box-shadow: 0 0 24px var(--accent-glow); }
+    .btn-primary:hover { filter: brightness(1.1); transform: translateY(-1px); }
+    .btn-secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+    .btn-secondary:hover { border-color: var(--accent); }
+    .detect-status { font-size: 0.85rem; color: var(--muted); margin-bottom: 24px; }
+
+    .binary-pills { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .pill {
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+      padding: 6px 12px; border-radius: 6px; font-family: monospace; font-size: 0.82rem;
+      text-decoration: none; transition: 0.2s;
+    }
+    .pill:hover { border-color: var(--accent); color: var(--accent); }
+
+    
+    .section { padding: 64px 0; border-top: 1px solid var(--border); }
+    .section-title { text-align: center; font-size: 2rem; margin-bottom: 12px; }
+    .section-sub { text-align: center; color: var(--muted); margin-bottom: 48px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 20px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      padding: 24px; border-radius: 14px; transition: border-color 0.2s;
+    }
+    .card:hover { border-color: var(--accent); }
+    .card h3 { color: var(--accent); font-size: 1.1rem; margin-bottom: 10px; }
+    .card p { color: var(--muted); font-size: 0.95rem; }
+
+    
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tab-btn {
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+      padding: 8px 18px; border-radius: 8px; cursor: pointer; font-weight: 600;
+    }
+    .tab-btn.active { background: var(--accent); color: #090d16; border-color: var(--accent); }
+    pre {
+      background: #070a11; border: 1px solid var(--border); padding: 20px;
+      border-radius: 12px; overflow-x: auto; font-family: monospace; font-size: 0.9rem; color: #e2e8f0;
+    }
+
+    footer { border-top: 1px solid var(--border); padding: 36px 0; text-align: center; color: var(--muted); font-size: 0.9rem; }
+    footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="container nav">
+      <a href="#" class="brand">
+        <img src="https://raw.githubusercontent.com/grosstenv/FlitzDrop/refs/heads/main/internal/desktop/icon.png" alt="FlitzDrop Logo" style="filter: invert(1);" />
+        <span>FlitzDrop</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#quickstart">Quick Start</a>
+        <a href="https://github.com" id="github-nav" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="badge">
+        <img src="https://raw.githubusercontent.com/grosstenv/FlitzDrop/refs/heads/main/internal/desktop/icon.png" alt="" style="filter: invert(1);" />
+        <span>Single Go Binary · Pure-TCP LAN Discovery</span>
+      </div>
+      <h1>Instant LAN File Transfer.<br />Right from Your Context Menu.</h1>
+      <p>Zero-config, pure-TCP peer-to-peer file &amp; folder sharing across Windows, Linux, and macOS. No cloud, no accounts, no IP typing.</p>
+
+      <div class="cta-group">
+        <a href="#" id="primary-download" class="btn btn-primary">Download FlitzDrop</a>
+        <a href="https://github.com" id="github-hero" class="btn btn-secondary" target="_blank" rel="noopener noreferrer">View on GitHub</a>
+      </div>
+      <div class="detect-status" id="detect-status">Detecting platform &amp; checking latest release...</div>
+
+      <div class="binary-pills" id="binary-list">
+        <a class="pill" data-bin="flitzdrop-windows-amd64.exe" href="#">flitzdrop-windows-amd64.exe</a>
+        <a class="pill" data-bin="flitzdrop-linux-amd64" href="#">flitzdrop-linux-amd64</a>
+        <a class="pill" data-bin="flitzdrop-macos-arm64" href="#">flitzdrop-macos-arm64</a>
+        <a class="pill" data-bin="flitzdrop-macos-amd64" href="#">flitzdrop-macos-amd64</a>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <h2 class="section-title">Engineered for Speed, Simplicity &amp; Reliability</h2>
+      <p class="section-sub">Built from the ground up in Go to eliminate multicast headaches, firewall blocks, and bloated runtimes.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Pure-TCP Auto-Discovery</h3>
+          <p>Zero UDP broadcast or mDNS reliance. Runs a fast parallel TCP subnet scan that works cleanly even when routers block multicast.</p>
+        </div>
+        <div class="card">
+          <h3>Native Context Menu &amp; System Tray</h3>
+          <p>Integrates directly into Windows Explorer, Linux file managers, and macOS Finder alongside a lightweight background system tray icon.</p>
+        </div>
+        <div class="card">
+          <h3>Cross-Platform (Windows, Linux &amp; macOS)</h3>
+          <p>First-class native builds for Windows (amd64), Linux (amd64), and macOS (Apple Silicon &amp; Intel) with seamless cross-OS transfers.</p>
+        </div>
+        <div class="card">
+          <h3>100% Local &amp; Private</h3>
+          <p>Your bytes never leave your local network. No cloud relays, no sign-ups, no telemetry, and zero external internet access required.</p>
+        </div>
+        <div class="card">
+          <h3>Safe Autostart &amp; Tiny Footprint</h3>
+          <p>Distributed as a single self-contained static Go binary with minimal idle RAM usage and clean OS-native autostart registration.</p>
+        </div>
+        <div class="card">
+          <h3>Full Folder &amp; File Streaming</h3>
+          <p>Stream multi-gigabyte directories recursively without creating temporary zip archives or wasting CPU cycles on redundant compression.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart" class="section">
+      <h2 class="section-title">Quick Start &amp; CLI Commands</h2>
+      <p class="section-sub">Install the context menu integration in seconds or script transfers directly from your terminal.</p>
+      <div class="tabs">
+        <button class="tab-btn active" onclick="showTab('win', this)">Windows</button>
+        <button class="tab-btn" onclick="showTab('linux', this)">Linux</button>
+        <button class="tab-btn" onclick="showTab('mac', this)">macOS</button>
+      </div>
+
+      <pre id="code-win"># 1. Register Windows Explorer context menu &amp; autostart
+&gt; .\flitzdrop-windows-amd64.exe install
+
+# 2. Start background receiver &amp; tray daemon
+&gt; flitzdrop
+
+# 3. CLI commands for terminal workflows
+&gt; flitzdrop peers                       # List active LAN peers
+&gt; flitzdrop send ./project-folder       # Send file or directory
+&gt; flitzdrop rename "Workstation-PC"     # Set custom device name</pre>
+
+      <pre id="code-linux" style="display:none;"># 1. Make binary executable &amp; install context menu / autostart
+$ chmod +x flitzdrop-linux-amd64
+$ sudo mv flitzdrop-linux-amd64 /usr/local/bin/flitzdrop
+$ flitzdrop install
+
+# 2. Start background receiver &amp; system tray
+$ flitzdrop
+
+# 3. CLI commands for terminal workflows
+$ flitzdrop peers                       # List active LAN peers
+$ flitzdrop send ./release-build.tar.gz # Send file or directory
+$ flitzdrop rename "Linux-Laptop"       # Set custom device name</pre>
+
+      <pre id="code-mac" style="display:none;"># 1. Make binary executable (use flitzdrop-macos-amd64 on Intel Macs)
+$ chmod +x flitzdrop-macos-arm64
+$ sudo mv flitzdrop-macos-arm64 /usr/local/bin/flitzdrop
+$ flitzdrop install
+
+# 2. Start background receiver &amp; menu bar tray
+$ flitzdrop
+
+# 3. CLI commands for terminal workflows
+$ flitzdrop peers                       # List active LAN peers
+$ flitzdrop send ~/Desktop/Assets       # Send file or directory
+$ flitzdrop rename "MacBook-Pro"        # Set custom device name</pre>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      FlitzDrop · Released under the MIT License.
+    </div>
+  </footer>
+
+  <script>
+    
+    const themes = [
+      { name: "Sky Cyan",   bg: "#0b0f19", surface: "#131a2a", accent: "#38bdf8", glow: "rgba(56, 189, 248, 0.2)" },
+      { name: "Emerald",    bg: "#07130f", surface: "#0e221b", accent: "#10b981", glow: "rgba(16, 185, 129, 0.2)" },
+      { name: "Violet",     bg: "#0f0b1a", surface: "#19132b", accent: "#a78bfa", glow: "rgba(167, 139, 250, 0.2)" },
+      { name: "Amber Gold", bg: "#14100a", surface: "#221b11", accent: "#fbbf24", glow: "rgba(251, 191, 36, 0.2)" },
+      { name: "Rose Pink",  bg: "#160b12", surface: "#26131f", accent: "#fb7185", glow: "rgba(251, 113, 133, 0.2)" }
+    ];
+
+    (function applyRandomTheme() {
+      const chosen = themes[Math.floor(Math.random() * themes.length)];
+      const root = document.documentElement;
+      root.style.setProperty("--bg", chosen.bg);
+      root.style.setProperty("--surface", chosen.surface);
+      root.style.setProperty("--accent", chosen.accent);
+      root.style.setProperty("--accent-glow", chosen.glow);
+    })();
+
+
+    const GITHUB_REPO = "grosstenv/flitzdrop";
+    const RELEASE_BASE = `https://github.com/${GITHUB_REPO}/releases/latest/download`;
+
+    document.getElementById("github-nav").href = `https://github.com/${GITHUB_REPO}`;
+    document.getElementById("github-hero").href = `https://github.com/${GITHUB_REPO}`;
+
+    document.querySelectorAll(".pill").forEach(el => {
+      el.href = `${RELEASE_BASE}/${el.dataset.bin}`;
+    });
+
+    (function detectOS() {
+      const ua = navigator.userAgent.toLowerCase();
+      const btn = document.getElementById("primary-download");
+      const status = document.getElementById("detect-status");
+      let file = "", label = "";
+
+      if (ua.includes("win")) {
+        file = "flitzdrop-windows-amd64.exe";
+        label = "Download for Windows (x64)";
+      } else if (ua.includes("mac")) {
+        file = "flitzdrop-macos-arm64";
+        label = "Download for macOS (Apple Silicon)";
+      } else if (ua.includes("linux")) {
+        file = "flitzdrop-linux-amd64";
+        label = "Download for Linux (x64)";
+      }
+
+      if (file) {
+        btn.textContent = label;
+        btn.href = `${RELEASE_BASE}/${file}`;
+        status.textContent = "Detected your OS · Direct download from GitHub Releases";
+      } else {
+        btn.href = `https://github.com/${GITHUB_REPO}/releases/latest`;
+        status.textContent = "Select your platform binary below";
+      }
+    })();
+
+
+    function showTab(os, el) {
+      ["win", "linux", "mac"].forEach(id => {
+        document.getElementById("code-" + id).style.display = (id === os) ? "block" : "none";
+      });
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      el.classList.add("active");
+    }
+  </script>
+</body>
+</html>
