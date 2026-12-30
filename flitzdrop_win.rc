@@ -17,12 +17,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "FlitzDrop Open Source"
             VALUE "FileDescription",  "FlitzDrop - Instant LAN File Transfer"
-            VALUE "FileVersion",      "1.1.14.0"
+            VALUE "FileVersion",      "1.1.15.0"
             VALUE "InternalName",     "flitzdrop.exe"
             VALUE "LegalCopyright",   "Copyright (c) 2026 FlitzDrop Contributors"
             VALUE "OriginalFilename", "flitzdrop-windows-amd64.exe"
             VALUE "ProductName",      "FlitzDrop"
-            VALUE "ProductVersion",   "1.1.14.0"
+            VALUE "ProductVersion",   "1.1.15.0"
         END
     END
     BLOCK "VarFileInfo"

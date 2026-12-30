@@ -25,7 +25,7 @@ const (
 
 // CurrentVersion is the running FlitzDrop version. It may be overridden at
 // build time with -ldflags "-X flitzdrop/internal/update.CurrentVersion=...".
-var CurrentVersion = "v1.1.14"
+var CurrentVersion = "v1.1.15"
 
 // Release describes the latest GitHub release.
 type Release struct {
