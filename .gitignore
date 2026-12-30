@@ -21,6 +21,7 @@ profile.cov
 go.work
 go.work.sum
 .env
+PROJECT_CONTEXT.md
 
 # Geçici test dosyaları ve sistem kalıntıları
 test.txt

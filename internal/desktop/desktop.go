@@ -853,43 +853,22 @@ func localAddressSummary(port int) string {
 }
 
 func localIPv4Addresses() []string {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return nil
-	}
-	seen := make(map[string]struct{})
-	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, addr := range addrs {
-			var ip net.IP
-			switch value := addr.(type) {
-			case *net.IPNet:
-				ip = value.IP
-			case *net.IPAddr:
-				ip = value.IP
-			default:
-				continue
+	addresses := discovery.LocalIPv4Addresses()
+	if conn, err := net.Dial("udp4", "8.8.8.8:80"); err == nil {
+		defer conn.Close()
+		if udpAddr, ok := conn.LocalAddr().(*net.UDPAddr); ok && udpAddr.IP != nil {
+			if ip4 := udpAddr.IP.To4(); ip4 != nil {
+				primary := ip4.String()
+				ordered := []string{primary}
+				for _, ip := range addresses {
+					if ip != primary {
+						ordered = append(ordered, ip)
+					}
+				}
+				return ordered
 			}
-			ip4 := ip.To4()
-			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsUnspecified() || ip4.IsMulticast() {
-				continue
-			}
-			seen[ip4.String()] = struct{}{}
 		}
 	}
-	addresses := make([]string, 0, len(seen))
-	for ip := range seen {
-		addresses = append(addresses, ip)
-	}
-	sort.Slice(addresses, func(i, j int) bool {
-		return ipSortKey(addresses[i]) < ipSortKey(addresses[j])
-	})
 	return addresses
 }
 

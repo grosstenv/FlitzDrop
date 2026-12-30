@@ -27,17 +27,17 @@ const (
 	InfoPath = "/info"
 	// DialTimeout is the TCP connect timeout used for each address during the
 	// parallel HTTP /info scan.
-	DialTimeout = 800 * time.Millisecond
+	DialTimeout = 350 * time.Millisecond
 )
 
 const (
-	defaultDiscoveryTimeout = 5 * time.Second
+	defaultDiscoveryTimeout = 10 * time.Second
 	// DefaultTimeout is the default duration of one single-pass peer scan.
 	DefaultTimeout  = defaultDiscoveryTimeout
-	responseTimeout = 800 * time.Millisecond
+	responseTimeout = 450 * time.Millisecond
 	// maxConcurrentScans keeps local subnet discovery gentle on routers,
 	// firewalls and antivirus heuristics.
-	maxConcurrentScans = 25
+	maxConcurrentScans = 128
 	maxInfoBody        = 64 << 10
 )
 
@@ -402,11 +402,6 @@ func isScannableIPv4(ip net.IP) bool {
 		return false
 	}
 	if ip4.IsLoopback() || ip4.IsUnspecified() || ip4.IsMulticast() || ip4.IsLinkLocalUnicast() {
-		return false
-	}
-	// 172.16.0.0/12 is overwhelmingly used by WSL, Hyper-V, Docker, and
-	// other virtual adapters on Windows; skip it to avoid stalled scans.
-	if ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31 {
 		return false
 	}
 	return true
